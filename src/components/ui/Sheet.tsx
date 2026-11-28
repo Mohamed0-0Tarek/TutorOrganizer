@@ -70,22 +70,22 @@ export function Sheet({
         type="button"
         aria-label={title}
         onClick={() => onCloseRef.current()}
-        className="absolute inset-0 bg-ink/25"
+        className="absolute inset-0 bg-ink/45 backdrop-blur-[4px]"
       />
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="glass-card safe-bottom relative max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-b-none p-4"
+        className="safe-bottom relative max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-t-[24px] border-t border-white/90 bg-[#F6F1E9] p-4 shadow-[0_-12px_32px_rgba(46,43,39,0.18)]"
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-ink/15" />
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-ink/20" />
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 className="text-[17px] font-semibold">{title}</h2>
           <button
             type="button"
             onClick={() => onCloseRef.current()}
-            className="rounded-full px-3 py-1 text-[13px] text-muted"
+            className="rounded-full px-3 py-1 text-[13px] text-ink/70 hover:text-ink"
             aria-label={t.common.close}
           >
             ✕

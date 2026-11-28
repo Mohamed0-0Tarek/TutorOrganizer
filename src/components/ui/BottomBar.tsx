@@ -43,7 +43,7 @@ export function BottomBar() {
     <>
       <nav
         aria-label={t.nav.more}
-        className="safe-bottom fixed inset-x-0 bottom-0 z-40 mx-auto w-full max-w-md border-t border-white/60 bg-white/70 backdrop-blur-[18px]"
+        className="safe-bottom fixed inset-x-0 bottom-0 z-40 mx-auto w-full max-w-md border-t border-white/80 bg-[#faf7f2]/92 backdrop-blur-[20px]"
       >
         <ul className="grid grid-cols-5">
           {tabs.map(({ href, key, Icon }) => {

@@ -336,7 +336,7 @@ export default function AttendancePage() {
 
       {roster.length > 0 ? (
         <div className="fixed inset-x-0 bottom-14 z-30 mx-auto w-full max-w-md px-4">
-          <GlassCard className="flex items-center gap-3 p-2">
+          <div className="flex items-center gap-3 rounded-card border border-ink/10 bg-[#F6F1E9]/95 p-2 shadow-[0_8px_24px_rgba(46,43,39,0.12)] backdrop-blur-[20px]">
             <div className="shrink-0 px-1 text-center">
               <p className="text-[11px] text-muted">{t.today.studentsCount}</p>
               <p className="text-[15px] font-semibold">
@@ -357,7 +357,7 @@ export default function AttendancePage() {
                   : t.attendance.saveLesson}
               </BigPrimaryButton>
             </div>
-          </GlassCard>
+          </div>
         </div>
       ) : null}
 

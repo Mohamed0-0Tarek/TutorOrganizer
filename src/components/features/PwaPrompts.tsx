@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { BigPrimaryButton } from "@/components/ui/BigPrimaryButton";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Sheet } from "@/components/ui/Sheet";
 import { useI18n } from "@/i18n/I18nProvider";
 
@@ -95,7 +94,7 @@ export function PwaPrompts() {
 
       {updateReady ? (
         <div className="fixed inset-x-0 top-3 z-40 mx-auto w-full max-w-md px-4">
-          <GlassCard className="flex items-center gap-3 p-3">
+          <div className="flex items-center gap-3 rounded-card border border-ink/10 bg-[#F6F1E9]/95 p-3 shadow-[0_8px_24px_rgba(46,43,39,0.12)] backdrop-blur-[20px]">
             <RefreshCw size={17} className="shrink-0 text-primary" aria-hidden />
             <div className="min-w-0 flex-1">
               <p className="text-[13.5px] font-semibold">{t.pwa.updateTitle}</p>
@@ -108,7 +107,7 @@ export function PwaPrompts() {
             >
               {t.pwa.update}
             </button>
-          </GlassCard>
+          </div>
         </div>
       ) : null}
     </>

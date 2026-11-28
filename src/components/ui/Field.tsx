@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 export const inputClass =
-  "min-h-12 w-full rounded-btn border border-white/80 bg-white/70 px-3 text-[15px] text-ink outline-none placeholder:text-muted/80 focus:border-primary/60";
+  "min-h-12 w-full rounded-btn border border-ink/12 bg-white/90 px-3 text-[15px] text-ink outline-none placeholder:text-muted/80 focus:border-primary/60";
 
 export function Field({
   label,
@@ -18,7 +18,7 @@ export function Field({
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={htmlFor} className="text-[13px] font-medium text-muted">
+      <label htmlFor={htmlFor} className="text-[13px] font-medium text-ink/75">
         {label}
       </label>
       {children}
