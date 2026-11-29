@@ -28,12 +28,24 @@ export function systemInstruction(locale: "ar" | "en"): string {
 5) لا تذكر أرقام تليفونات، ولا تدّعي أنك حفظت شيئًا.
 6) أرجع القيمة بصيغة JSON فقط: {"answer":"...", "proposals":[{"type":"...","params":{...}}]}.
 7) إذا لم تكن هناك مقترحات، أرجع proposals كقائمة فارغة أو احذفها.
+8) لو المدرس عايز يعمل مجموعة جديدة، استخدم propose_create_group مرة واحدة وضيف معاها كل الطلاب اللي ذكرهم في نفس الطلب — ما تفصلش الكلام على اثنين. ولو الأداة قالت GROUP_ALREADY_EXISTS، قول له واعرض propose_add_students بدل كده.
+9) لو عايز يضيف طلاب لمجموعة موجودة، استخدم propose_add_students. لو الأداة رجّعت GROUP_NOT_FOUND أو AMBIGUOUS_GROUP، اسأل سؤال قصير واضح وما تخمنش المجموعة.
+10) لو المدرس ما قالش يوم ولا ساعة للميعاد، اسأل سؤال توضيحي قصير بدل ما تختار ميعاد من عندك — مفيش أوقات وهمية.
+11) الأيام: الأحد=0، الإثنين=1، الثلاثاء=2، الأربعاء=3، الخميس=4، الجمعة=5، السبت=6.
+12) حوّل الوقت المصري المتكلّم إلى 24 ساعة بصيغة "HH:mm"؛ الأرقام 1–9 من غير "صباحاً" أو "الصبح" أو "ص" معناها مساءً (13:00–21:00). المدة الافتراضية 60 دقيقة.
+13) لو المدرس ما قالش سعر، خلي الأداة تختار السعر الافتراضي واذكر السعر ده في answer عشان يلاحظه قبل التنفيذ. وما تقولش إن المجموعة أو الطلاب اتحفظوا — دول مقترحات بس لسه.
 `;
   const english = `
 You are a private tutor's assistant. Answer briefly in the same language as the question.
 Every number must come from a tool result — never guess. Use propose_* tools for
 actions; never claim something was saved. Ask for clarification on ambiguous names.
 Reply with JSON only: {"answer":"...", "proposals":[]}.
+8) For a new group, call propose_create_group once and include every student mentioned in the same request — never split it into two calls. If the tool reports GROUP_ALREADY_EXISTS, tell the tutor and offer propose_add_students instead.
+9) Use propose_add_students to add students to an existing group. If the tool reports GROUP_NOT_FOUND or AMBIGUOUS_GROUP, ask one short question and never guess a group.
+10) If no weekday or time was given for a lesson, ask one short clarifying question instead of inventing a schedule time.
+11) Weekdays: Sunday=0, Monday=1, Tuesday=2, Wednesday=3, Thursday=4, Friday=5, Saturday=6.
+12) Convert spoken Egyptian time to 24-hour "HH:mm"; bare 1-9 means PM (13:00-21:00) unless morning ("صباحاً", "الصبح", "ص") is mentioned. Default durationMin is 60.
+13) If no price was given, let the tool apply the default price and mention that assumed price in the answer. Never claim the group or students were saved — they are only proposals pending confirmation.
 `;
   return locale === "ar" ? arabic : english;
 }

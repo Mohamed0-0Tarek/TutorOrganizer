@@ -9,12 +9,25 @@ import { StatusChip } from "@/components/ui/StatusChip";
 import { useAuth } from "@/data/auth/AuthProvider";
 import { useTutorData } from "@/data/provider/hooks";
 import { saveLesson } from "@/data/services/attendanceService";
+import {
+  bulkEnrollStudents,
+  createGroupWithStudents,
+} from "@/data/services/enrollmentService";
 import { recordPayment } from "@/data/services/paymentService";
 import { cancelSession } from "@/data/services/sessionService";
-import { todayKey } from "@/domain/dateKey";
+import type { CreateStudentInput } from "@/data/services/studentService";
+import { formatTime, todayKey } from "@/domain/dateKey";
 import { formatMoney } from "@/domain/money";
+import type { Slot } from "@/domain/types";
+import {
+  normalizeCount,
+  normalizeName,
+  normalizePrice,
+  normalizeSlot,
+} from "@/domain/validation";
 import { format } from "@/i18n";
 import { useI18n } from "@/i18n/I18nProvider";
+import { weekdayLabel } from "@/lib/weekdays";
 
 type Message = { role: "user" | "assistant"; text: string };
 type Proposal = { type: string; params: Record<string, unknown> };
@@ -38,6 +51,67 @@ function toBase64(buffer: ArrayBuffer): string {
     text += String.fromCharCode(...bytes.subarray(i, i + 8192));
   }
   return btoa(text);
+}
+
+/** Defensive normalization of model/edited-JSON params before any write. */
+function normalizeProposalStudents(
+  raw: unknown,
+  defaultPrice: number,
+): { inputs: Array<Omit<CreateStudentInput, "groupId">>; ok: boolean } {
+  if (!Array.isArray(raw)) return { inputs: [], ok: false };
+  const inputs: Array<Omit<CreateStudentInput, "groupId">> = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return { inputs: [], ok: false };
+    const entry = item as Record<string, unknown>;
+    const name = normalizeName(String(entry.name ?? ""));
+    if (!name.ok) return { inputs: [], ok: false };
+    const price =
+      entry.pricePerSession === undefined
+        ? { ok: true as const, value: defaultPrice }
+        : normalizePrice(entry.pricePerSession as string | number);
+    if (!price.ok) return { inputs: [], ok: false };
+    const counted =
+      entry.initialCounted === undefined
+        ? { ok: true as const, value: 0 }
+        : normalizeCount(entry.initialCounted as string | number);
+    if (!counted.ok) return { inputs: [], ok: false };
+    const paid =
+      entry.initialPaid === undefined
+        ? { ok: true as const, value: 0 }
+        : normalizeCount(entry.initialPaid as string | number);
+    if (!paid.ok) return { inputs: [], ok: false };
+    const note =
+      typeof entry.note === "string" && entry.note.trim()
+        ? entry.note.trim()
+        : undefined;
+    inputs.push({
+      name: name.value,
+      pricePerSession: price.value,
+      initialCounted: counted.value,
+      initialPaid: paid.value,
+      ...(note ? { note } : {}),
+    });
+  }
+  return { inputs, ok: true };
+}
+
+function normalizeProposalSlots(
+  raw: unknown,
+): { slots: Slot[]; ok: boolean } {
+  if (!Array.isArray(raw)) return { slots: [], ok: false };
+  const slots: Slot[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return { slots: [], ok: false };
+    const entry = item as Record<string, unknown>;
+    const slot = normalizeSlot({
+      weekday: Number(entry.weekday),
+      time: String(entry.time ?? ""),
+      durationMin: entry.durationMin === undefined ? 60 : Number(entry.durationMin),
+    });
+    if (!slot.ok) return { slots: [], ok: false };
+    slots.push(slot.value);
+  }
+  return { slots, ok: true };
 }
 
 export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -252,7 +326,7 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
         stopTimerRef.current = window.setTimeout(() => {
           stopTimerRef.current = null;
           if (recorder.state !== "inactive") recorder.stop();
-        }, 15_000);
+        }, 30_000);
       } catch {
         stopRecording(false);
         setErrorKey("audio");
@@ -298,6 +372,65 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
       } else if (proposal.type === "cancelSession") {
         await cancelSession(uid, String(params.sessionId), undefined, source);
         setResult(t.ai.resultBody);
+      } else if (proposal.type === "createGroup") {
+        const name = normalizeName(String(params.name ?? ""));
+        const slots = normalizeProposalSlots(params.slots);
+        const price = normalizePrice(String(params.defaultPrice ?? 50));
+        if (!name.ok || !slots.ok || !price.ok || slots.slots.length === 0) {
+          throw new Error("INVALID_PROPOSAL");
+        }
+        const students = normalizeProposalStudents(params.students ?? [], price.value);
+        if (!students.ok) throw new Error("INVALID_PROPOSAL");
+        const subject =
+          typeof params.subject === "string" && params.subject.trim()
+            ? params.subject.trim()
+            : undefined;
+        const { studentIds } = await createGroupWithStudents(
+          uid,
+          {
+            name: name.value,
+            ...(subject ? { subject } : {}),
+            slots: slots.slots,
+          },
+          students.inputs,
+          source,
+        );
+        setResult(
+          studentIds.length > 0
+            ? format(t.ai.createdGroupAndStudents, {
+                group: name.value,
+                n: studentIds.length,
+              })
+            : format(t.ai.createdGroup, { group: name.value }),
+        );
+      } else if (proposal.type === "addStudents") {
+        const groupId = String(params.groupId ?? "");
+        const groupName = String(params.groupName ?? "");
+        const price = normalizePrice(String(params.defaultPrice ?? 50));
+        const students = normalizeProposalStudents(
+          params.students,
+          price.ok ? price.value : 50,
+        );
+        if (
+          !groupId ||
+          !groupName ||
+          !price.ok ||
+          !students.ok ||
+          students.inputs.length === 0
+        ) {
+          throw new Error("INVALID_PROPOSAL");
+        }
+        await bulkEnrollStudents(
+          uid,
+          students.inputs.map((student) => ({ ...student, groupId })),
+          source,
+        );
+        setResult(
+          format(t.ai.addedStudents, {
+            group: groupName,
+            n: students.inputs.length,
+          }),
+        );
       } else if (proposal.type === "reminder") {
         const text = String(params.text ?? "");
         void navigator.clipboard?.writeText(text).catch(() => {});
@@ -321,15 +454,47 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
     }
   }
 
-  function describeProposal(proposal: Proposal): { title: string; summary: string } {
+  function describeProposal(proposal: Proposal): { title: string; lines: string[] } {
+    const currency = settings.currencyLabel || t.common.currency;
     const labels: Record<string, string> = {
       attendance: t.ai.proposalTypes.attendance,
       payment: t.ai.proposalTypes.payment,
       cancelSession: t.ai.proposalTypes.cancelSession,
       reminder: t.ai.proposalTypes.reminder,
+      createGroup: t.ai.proposalTypes.createGroup,
+      addStudents: t.ai.proposalTypes.addStudents,
     };
     const title = labels[proposal.type] ?? t.ai.proposalTitle;
     const params = proposal.params;
+
+    function studentLines(rawStudents: unknown): string[] {
+      if (!Array.isArray(rawStudents)) return [];
+      const lines: string[] = [];
+      for (const raw of rawStudents) {
+        if (!raw || typeof raw !== "object") continue;
+        const entry = raw as Record<string, unknown>;
+        const name = String(entry.name ?? "—");
+        const amount = Number(entry.pricePerSession);
+        const price = Number.isInteger(amount)
+          ? formatMoney(amount, currency)
+          : t.ai.proposalDetail.unknownPrice;
+        lines.push(format(t.ai.proposalDetail.student, { name, price }));
+        const counted = Number(entry.initialCounted ?? 0);
+        const paid = Number(entry.initialPaid ?? 0);
+        if (
+          (Number.isInteger(counted) && counted > 0) ||
+          (Number.isInteger(paid) && paid > 0)
+        ) {
+          lines.push(
+            format(t.ai.proposalDetail.carried, {
+              counted: Number.isInteger(counted) ? counted : 0,
+              paid: Number.isInteger(paid) ? paid : 0,
+            }),
+          );
+        }
+      }
+      return lines;
+    }
 
     switch (proposal.type) {
       case "attendance": {
@@ -337,10 +502,12 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
         const absent = Array.isArray(params.absentIds) ? params.absentIds.length : 0;
         return {
           title,
-          summary: format(t.ai.proposalSummary.attendance, {
-            date: session?.dateKey ?? String(params.dateKey ?? ""),
-            n: absent,
-          }),
+          lines: [
+            format(t.ai.proposalSummary.attendance, {
+              date: session?.dateKey ?? String(params.dateKey ?? ""),
+              n: absent,
+            }),
+          ],
         };
       }
       case "payment": {
@@ -353,34 +520,90 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
         const covered = Number(params.sessionsCovered ?? settings.cycleLength);
         return {
           title,
-          summary: format(t.ai.proposalSummary.payment, {
-            name: student?.name ?? "—",
-            amount: amountText,
-            n: Number.isInteger(covered) ? covered : 0,
-          }),
+          lines: [
+            format(t.ai.proposalSummary.payment, {
+              name: student?.name ?? "—",
+              amount: amountText,
+              n: Number.isInteger(covered) ? covered : 0,
+            }),
+          ],
         };
       }
       case "cancelSession": {
         const session = sessionsById.get(String(params.sessionId ?? ""));
         return {
           title,
-          summary: format(t.ai.proposalSummary.cancelSession, {
-            group: session?.groupName ?? "—",
-            date: session?.dateKey ?? "",
-          }),
+          lines: [
+            format(t.ai.proposalSummary.cancelSession, {
+              group: session?.groupName ?? "—",
+              date: session?.dateKey ?? "",
+            }),
+          ],
         };
       }
       case "reminder": {
         const student = students.find((item) => item.id === params.studentId);
         return {
           title,
-          summary: format(t.ai.proposalSummary.reminder, {
-            name: student?.name ?? "—",
-          }),
+          lines: [
+            format(t.ai.proposalSummary.reminder, {
+              name: student?.name ?? "—",
+            }),
+          ],
         };
       }
+      case "createGroup": {
+        const lines = [
+          format(t.ai.proposalDetail.group, { name: String(params.name ?? "—") }),
+        ];
+        if (typeof params.subject === "string" && params.subject.trim()) {
+          lines.push(
+            format(t.ai.proposalDetail.subject, { name: params.subject.trim() }),
+          );
+        }
+        if (Array.isArray(params.slots) && params.slots.length > 0) {
+          lines.push(t.ai.proposalDetail.slotsTitle);
+          for (const raw of params.slots) {
+            if (!raw || typeof raw !== "object") continue;
+            const entry = raw as Record<string, unknown>;
+            const weekday = Number(entry.weekday);
+            if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) continue;
+            const duration = Number(entry.durationMin ?? 60);
+            lines.push(
+              format(t.ai.proposalDetail.slot, {
+                day: weekdayLabel(t, weekday),
+                time: formatTime(String(entry.time ?? ""), locale),
+                minutes: Number.isInteger(duration) ? duration : 60,
+              }),
+            );
+          }
+        }
+        const students = Array.isArray(params.students) ? params.students : [];
+        if (students.length > 0) {
+          lines.push(
+            format(t.ai.proposalDetail.studentsTitle, { n: students.length }),
+          );
+          lines.push(...studentLines(students));
+        }
+        return { title, lines };
+      }
+      case "addStudents": {
+        const lines = [
+          format(t.ai.proposalDetail.group, {
+            name: String(params.groupName ?? "—"),
+          }),
+        ];
+        const students = Array.isArray(params.students) ? params.students : [];
+        if (students.length > 0) {
+          lines.push(
+            format(t.ai.proposalDetail.studentsTitle, { n: students.length }),
+          );
+          lines.push(...studentLines(students));
+        }
+        return { title, lines };
+      }
       default:
-        return { title, summary: "" };
+        return { title, lines: [] };
     }
   }
 
@@ -455,7 +678,18 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
             return (
             <GlassCard key={index} className="self-start p-3">
               <p className="mb-1 text-[13px] font-semibold">{description.title}</p>
-              <p className="mb-2 text-[12px] text-muted">{description.summary}</p>
+              {description.lines.length > 0 ? (
+                <ul className="mb-2 flex flex-col gap-1">
+                  {description.lines.map((line, index) => (
+                    <li
+                      key={index}
+                      className="text-[12.5px] leading-5 text-muted tabular-nums"
+                    >
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               <p className="mb-2 text-[11px] text-muted">{t.ai.proposalExplain}</p>
               {editing === index ? (
                 <div className="flex flex-col gap-2">

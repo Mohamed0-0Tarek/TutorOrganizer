@@ -32,7 +32,14 @@ import type {
   Student,
   StudentBalance,
   TutorSettings,
+  Slot,
 } from "@/domain/types";
+import {
+  normalizeCount,
+  normalizeName,
+  normalizePrice,
+  normalizeSlot,
+} from "@/domain/validation";
 import { redactStrings } from "@/domain/aiSanitize";
 import type { FunctionDeclaration } from "@google/genai";
 
@@ -162,6 +169,121 @@ function studentRow(state: State, student: Student) {
     state: balance?.state ?? "SETTLED",
     amountDue: balance?.amountDue ?? 0,
   };
+}
+
+/** Most common active-student price: target group first, then everyone. */
+function defaultPriceFor(state: State, groupId?: string): number {
+  const inGroup = groupId
+    ? state.students.filter(
+        (student) => student.active && student.groupId === groupId,
+      )
+    : [];
+  const pool =
+    inGroup.length > 0
+      ? inGroup
+      : state.students.filter((student) => student.active);
+  const counts = new Map<number, number>();
+  for (const student of pool) {
+    counts.set(
+      student.pricePerSession,
+      (counts.get(student.pricePerSession) ?? 0) + 1,
+    );
+  }
+  let best = 50;
+  let bestCount = 0;
+  for (const [price, count] of counts) {
+    if (count > bestCount || (count === bestCount && price < best)) {
+      best = price;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+function normalizedGroupName(raw: unknown): string {
+  return String(raw ?? "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+interface ProposedStudent {
+  name: string;
+  pricePerSession: number;
+  initialCounted: number;
+  initialPaid: number;
+  note?: string;
+}
+
+function normalizeProposedSlots(
+  raw: unknown,
+): { slots: Slot[] } | { error: string } {
+  if (!Array.isArray(raw) || raw.length === 0) return { error: "SLOTS_REQUIRED" };
+  const slots: Slot[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return { error: "INVALID_SLOT" };
+    const entry = item as Record<string, unknown>;
+    const slot = normalizeSlot({
+      weekday: Number(entry.weekday),
+      time: String(entry.time ?? ""),
+      durationMin: entry.durationMin === undefined ? 60 : Number(entry.durationMin),
+    });
+    if (!slot.ok) return { error: "INVALID_SLOT" };
+    slots.push(slot.value);
+  }
+  return { slots };
+}
+
+/**
+ * Pure validation of model-supplied students. `fallback.inferred` marks a price
+ * that came from defaultPriceFor, which is the only case that should be
+ * presented to the tutor as an assumption.
+ */
+function normalizeProposedStudents(
+  raw: unknown,
+  fallback: { price: number; inferred: boolean },
+): { students: ProposedStudent[]; assumed: boolean } | { error: string } {
+  if (!Array.isArray(raw) || raw.length === 0) return { error: "STUDENTS_REQUIRED" };
+  if (raw.length > 30) return { error: "TOO_MANY_STUDENTS" };
+
+  const students: ProposedStudent[] = [];
+  let assumed = false;
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return { error: "INVALID_STUDENT" };
+    const entry = item as Record<string, unknown>;
+    const name = normalizeName(String(entry.name ?? ""));
+    if (!name.ok) return { error: "INVALID_STUDENT_NAME" };
+
+    let pricePerSession = fallback.price;
+    if (entry.pricePerSession === undefined) {
+      if (fallback.inferred) assumed = true;
+    } else {
+      const price = normalizePrice(entry.pricePerSession as string | number);
+      if (!price.ok) return { error: "INVALID_PRICE" };
+      pricePerSession = price.value;
+    }
+
+    const counted =
+      entry.initialCounted === undefined
+        ? { ok: true as const, value: 0 }
+        : normalizeCount(entry.initialCounted as string | number);
+    if (!counted.ok) return { error: "INVALID_COUNT" };
+    const paid =
+      entry.initialPaid === undefined
+        ? { ok: true as const, value: 0 }
+        : normalizeCount(entry.initialPaid as string | number);
+    if (!paid.ok) return { error: "INVALID_COUNT" };
+
+    const note = typeof entry.note === "string" ? entry.note.trim() : "";
+    students.push({
+      name: name.value,
+      pricePerSession,
+      initialCounted: counted.value,
+      initialPaid: paid.value,
+      ...(note ? { note } : {}),
+    });
+  }
+  return { students, assumed };
 }
 
 async function execute(
@@ -304,6 +426,105 @@ async function execute(
       };
     }
 
+    case "propose_create_group": {
+      const name = normalizeName(String(args.name ?? ""));
+      if (!name.ok) return { error: "INVALID_GROUP_NAME" };
+      const slotsResult = normalizeProposedSlots(args.slots);
+      if ("error" in slotsResult) return slotsResult;
+
+      const wanted = normalizedGroupName(name.value);
+      const duplicate = state.groups.find(
+        (group) =>
+          group.active && normalizedGroupName(group.name) === wanted,
+      );
+      if (duplicate) {
+        return {
+          error: "GROUP_ALREADY_EXISTS",
+          existingGroupId: duplicate.id,
+          existingGroupName: duplicate.name,
+        };
+      }
+
+      const explicit =
+        args.defaultPrice === undefined
+          ? null
+          : normalizePrice(args.defaultPrice as string | number);
+      if (explicit && !explicit.ok) return { error: "INVALID_PRICE" };
+      const fallback = explicit
+        ? { price: explicit.value, inferred: false }
+        : { price: defaultPriceFor(state), inferred: true };
+      const studentsResult =
+        args.students === undefined
+          ? { students: [], assumed: false }
+          : normalizeProposedStudents(args.students, fallback);
+      if ("error" in studentsResult) return studentsResult;
+
+      const subject =
+        typeof args.subject === "string" && args.subject.trim()
+          ? args.subject.trim()
+          : undefined;
+      return {
+        type: "createGroup",
+        params: {
+          name: name.value,
+          ...(subject ? { subject } : {}),
+          slots: slotsResult.slots,
+          students: studentsResult.students,
+          assumedDefaultPrice: studentsResult.assumed,
+        },
+      };
+    }
+
+    case "propose_add_students": {
+      const rawName = String(args.groupName ?? "").trim();
+      if (!rawName) return { error: "GROUP_NAME_REQUIRED" };
+      const activeGroups = state.groups.filter((group) => group.active);
+      const wanted = normalizedGroupName(rawName);
+      const exact = activeGroups.filter(
+        (group) => normalizedGroupName(group.name) === wanted,
+      );
+      const matches =
+        exact.length > 0
+          ? exact
+          : activeGroups.filter((group) =>
+              normalizedGroupName(group.name).includes(wanted),
+            );
+      if (matches.length === 0) {
+        return {
+          error: "GROUP_NOT_FOUND",
+          availableGroups: activeGroups.map((group) => group.name),
+        };
+      }
+      if (matches.length > 1) {
+        return {
+          error: "AMBIGUOUS_GROUP",
+          candidates: matches.map((group) => ({ id: group.id, name: group.name })),
+        };
+      }
+      const group = matches[0];
+
+      const explicit =
+        args.defaultPrice === undefined
+          ? null
+          : normalizePrice(args.defaultPrice as string | number);
+      if (explicit && !explicit.ok) return { error: "INVALID_PRICE" };
+      const fallback = explicit
+        ? { price: explicit.value, inferred: false }
+        : { price: defaultPriceFor(state, group.id), inferred: true };
+      const studentsResult = normalizeProposedStudents(args.students, fallback);
+      if ("error" in studentsResult) return studentsResult;
+
+      return {
+        type: "addStudents",
+        params: {
+          groupId: group.id,
+          groupName: group.name,
+          students: studentsResult.students,
+          assumedDefaultPrice: studentsResult.assumed,
+        },
+      };
+    }
+
     case "propose_attendance": {
       const sessionId = String(args.sessionId ?? "");
       const session = state.sessionsById.get(sessionId);
@@ -429,6 +650,57 @@ export const AI_TOOLS: FunctionDeclaration[] = [
     name: "get_today_overview",
     description: "Today's lessons with each session's eligible student roster ids, total due and how many students reach a payment. Uses the client's Cairo date.",
     parametersJsonSchema: object({}),
+  },
+  {
+    name: "propose_create_group",
+    description: "Propose a new group with weekly slots and optional students in one confirmation. Never writes anything.",
+    parametersJsonSchema: object(
+      {
+        name: { type: "string" },
+        subject: { type: "string" },
+        slots: {
+          type: "array",
+          items: object({
+            weekday: { type: "integer" },
+            time: { type: "string" },
+            durationMin: { type: "integer" },
+          }),
+        },
+        defaultPrice: { type: "integer" },
+        students: {
+          type: "array",
+          items: object({
+            name: { type: "string" },
+            pricePerSession: { type: "integer" },
+            initialCounted: { type: "integer" },
+            initialPaid: { type: "integer" },
+            note: { type: "string" },
+          }),
+        },
+      },
+      ["name", "slots"],
+    ),
+  },
+  {
+    name: "propose_add_students",
+    description: "Propose adding one or more students to an existing group. Never writes anything.",
+    parametersJsonSchema: object(
+      {
+        groupName: { type: "string" },
+        defaultPrice: { type: "integer" },
+        students: {
+          type: "array",
+          items: object({
+            name: { type: "string" },
+            pricePerSession: { type: "integer" },
+            initialCounted: { type: "integer" },
+            initialPaid: { type: "integer" },
+            note: { type: "string" },
+          }),
+        },
+      },
+      ["groupName", "students"],
+    ),
   },
   {
     name: "propose_attendance",

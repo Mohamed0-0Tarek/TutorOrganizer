@@ -24,7 +24,7 @@ describe("AI privacy", () => {
 });
 
 describe("AI tools", () => {
-  it("declares all seven read tools and four proposal tools", () => {
+  it("declares all read tools and proposal tools", () => {
     const names = AI_TOOLS.map((tool) => tool.name);
     expect(names).toEqual(
       expect.arrayContaining([
@@ -38,6 +38,8 @@ describe("AI tools", () => {
         "propose_attendance",
         "propose_payment",
         "propose_cancel_session",
+        "propose_create_group",
+        "propose_add_students",
         "draft_parent_reminder",
       ]),
     );

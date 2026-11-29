@@ -1,5 +1,14 @@
+import {
+  collection,
+  doc,
+  serverTimestamp,
+  writeBatch,
+} from "firebase/firestore";
+import { getFirebase } from "@/data/firebase/client";
+import { groupsPath, studentsPath } from "@/data/paths";
 import { todayKey } from "@/domain/dateKey";
 import type { Student } from "@/domain/types";
+import type { CreateGroupInput } from "./groupService";
 import {
   reconcileStudent,
   reconcileStudents,
@@ -80,6 +89,83 @@ export async function bulkEnrollStudents(
     students: [...source.students, ...created],
   });
   return ids;
+}
+
+/**
+ * One offline-safe batch creates a group and every student in it, then
+ * counterService writes any carried-over counters in a follow-up batch.
+ */
+export async function createGroupWithStudents(
+  uid: string,
+  groupInput: CreateGroupInput,
+  studentInputs: readonly Omit<CreateStudentInput, "groupId">[],
+  source: CounterSource,
+): Promise<{ groupId: string; studentIds: string[] }> {
+  const { db } = getFirebase();
+  const batch = writeBatch(db);
+  const groupRef = doc(collection(db, groupsPath(uid)));
+
+  batch.set(groupRef, {
+    name: groupInput.name.trim(),
+    ...(groupInput.subject?.trim() ? { subject: groupInput.subject.trim() } : {}),
+    slots: groupInput.slots,
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  const created: Student[] = [];
+  const studentIds: string[] = [];
+  for (const input of studentInputs) {
+    const ref = doc(collection(db, studentsPath(uid)));
+    const name = input.name.trim();
+    const phone = input.phone?.trim();
+    const note = input.note?.trim();
+    const startedAtKey = input.startedAtKey ?? todayKey();
+    const initialCounted = input.initialCounted ?? 0;
+    const initialPaid = input.initialPaid ?? 0;
+
+    batch.set(ref, {
+      name,
+      groupId: groupRef.id,
+      pricePerSession: input.pricePerSession,
+      startedAtKey,
+      active: true,
+      ...(phone ? { phone } : {}),
+      ...(note ? { note } : {}),
+      initialCounted,
+      initialPaid,
+      sessionsCounted: 0,
+      sessionsPaid: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    created.push({
+      id: ref.id,
+      name,
+      groupId: groupRef.id,
+      pricePerSession: input.pricePerSession,
+      startedAtKey,
+      active: true,
+      ...(phone ? { phone } : {}),
+      ...(note ? { note } : {}),
+      initialCounted,
+      initialPaid,
+      sessionsCounted: 0,
+      sessionsPaid: 0,
+    });
+    studentIds.push(ref.id);
+  }
+
+  await batch.commit();
+  if (created.length > 0) {
+    await reconcileStudents(uid, studentIds, {
+      ...source,
+      students: [...source.students, ...created],
+    });
+  }
+  return { groupId: groupRef.id, studentIds };
 }
 
 export async function updateStudentAndReconcile(

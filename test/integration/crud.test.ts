@@ -17,6 +17,7 @@ import { getFirebase } from "@/data/firebase/client";
 import {
   attendanceDocPath,
   attendancePath,
+  groupDocPath,
   paymentsPath,
   sessionDocPath,
   sessionsPath,
@@ -32,6 +33,7 @@ import {
 import { createGroup } from "@/data/services/groupService";
 import {
   bulkEnrollStudents,
+  createGroupWithStudents,
   enrollStudent,
   moveStudentAndReconcile,
   setStudentActiveAndReconcile,
@@ -262,6 +264,69 @@ describe("groups + students CRUD (Firestore emulator)", () => {
     );
     expect(existingAfter.data()?.sessionsCounted).toBe(
       existingBefore.data()?.sessionsCounted,
+    );
+  }, 20_000);
+
+  it("creates a group with students and reconciles carried counters", async () => {
+    const source = await readSource();
+    const existingBefore = await getDoc(doc(db, studentDocPath(uid, studentId)));
+
+    const { groupId: newGroupId, studentIds } = await createGroupWithStudents(
+      uid,
+      {
+        name: "الأحد 6 أ",
+        slots: [{ weekday: 0, time: "13:00", durationMin: 60 }],
+      },
+      [
+        {
+          name: "كريم",
+          pricePerSession: 50,
+          startedAtKey: DATE_KEY,
+          initialCounted: 6,
+        },
+        {
+          name: "ليلى",
+          pricePerSession: 50,
+          startedAtKey: DATE_KEY,
+          initialCounted: 2,
+          initialPaid: 5,
+        },
+        { name: "نور", pricePerSession: 50, startedAtKey: DATE_KEY },
+      ],
+      source,
+    );
+
+    const group = await getDoc(doc(db, groupDocPath(uid, newGroupId)));
+    expect(group.data()).toMatchObject({ name: "الأحد 6 أ", active: true });
+
+    const snapshots = await Promise.all(
+      studentIds.map((id) => getDoc(doc(db, studentDocPath(uid, id)))),
+    );
+    expect(snapshots.map((snapshot) => snapshot.data()?.groupId)).toEqual([
+      newGroupId,
+      newGroupId,
+      newGroupId,
+    ]);
+    expect(snapshots.map((snapshot) => snapshot.data()?.sessionsCounted)).toEqual([
+      6, 2, 0,
+    ]);
+    expect(snapshots.map((snapshot) => snapshot.data()?.sessionsPaid)).toEqual([
+      0, 5, 0,
+    ]);
+    expect(
+      snapshots.map((snapshot) =>
+        calculateBalance({
+          counted: snapshot.data()?.sessionsCounted ?? 0,
+          paid: snapshot.data()?.sessionsPaid ?? 0,
+          pricePerSession: 50,
+          cycleLength: DEFAULT_SETTINGS.cycleLength,
+        }).state,
+      ),
+    ).toEqual(["DUE", "PAID_AHEAD", "SETTLED"]);
+
+    const existingAfter = await getDoc(doc(db, studentDocPath(uid, studentId)));
+    expect(existingAfter.data()?.updatedAt).toEqual(
+      existingBefore.data()?.updatedAt,
     );
   }, 20_000);
 });
