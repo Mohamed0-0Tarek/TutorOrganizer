@@ -7,7 +7,14 @@ import {
 import { getFirebase } from "@/data/firebase/client";
 import { groupsPath, studentsPath } from "@/data/paths";
 import { todayKey } from "@/domain/dateKey";
-import type { Student } from "@/domain/types";
+import type { DateKey, Slot, Student } from "@/domain/types";
+import {
+  normalizeCount,
+  normalizeDateKey,
+  normalizeName,
+  normalizePrice,
+  normalizeSlot,
+} from "@/domain/validation";
 import type { CreateGroupInput } from "./groupService";
 import {
   reconcileStudent,
@@ -91,9 +98,98 @@ export async function bulkEnrollStudents(
   return ids;
 }
 
+/** Only real strings are written; `null`/objects/whitespace are omitted. */
+function optionalText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function validatedGroupName(value: unknown): string {
+  if (typeof value !== "string") throw new Error("INVALID_GROUP_NAME");
+  const name = normalizeName(value);
+  if (!name.ok) throw new Error("INVALID_GROUP_NAME");
+  return name.value;
+}
+
+function validatedSlots(value: unknown): Slot[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error("INVALID_GROUP_SLOTS");
+  }
+  return value.map((slot) => {
+    if (!slot || typeof slot !== "object") {
+      throw new Error("INVALID_GROUP_SLOTS");
+    }
+    const entry = slot as {
+      weekday?: unknown;
+      time?: unknown;
+      durationMin?: unknown;
+    };
+    const durationMin =
+      entry.durationMin === undefined ||
+      entry.durationMin === null ||
+      entry.durationMin === ""
+        ? 60
+        : entry.durationMin;
+    if (
+      entry.weekday === undefined ||
+      entry.weekday === null ||
+      entry.weekday === "" ||
+      (typeof entry.weekday !== "number" && typeof entry.weekday !== "string")
+    ) {
+      throw new Error("INVALID_GROUP_SLOTS");
+    }
+    const result = normalizeSlot({
+      weekday: Number(entry.weekday),
+      time: typeof entry.time === "string" ? entry.time : "",
+      durationMin:
+        typeof durationMin === "number" || typeof durationMin === "string"
+          ? durationMin
+          : 60,
+    });
+    if (!result.ok) throw new Error("INVALID_GROUP_SLOTS");
+    return result.value;
+  });
+}
+
+function validatedStudentName(value: unknown): string {
+  if (typeof value !== "string") throw new Error("INVALID_STUDENT_NAME");
+  const name = normalizeName(value);
+  if (!name.ok) throw new Error("INVALID_STUDENT_NAME");
+  return name.value;
+}
+
+function validatedStudentPrice(value: unknown): number {
+  if (typeof value !== "number" && typeof value !== "string") {
+    throw new Error("INVALID_STUDENT_PRICE");
+  }
+  const price = normalizePrice(value);
+  if (!price.ok) throw new Error("INVALID_STUDENT_PRICE");
+  return price.value;
+}
+
+function validatedStudentCount(value: unknown): number {
+  if (value === undefined || value === null || value === "") return 0;
+  if (typeof value !== "number" && typeof value !== "string") {
+    throw new Error("INVALID_STUDENT_COUNT");
+  }
+  const count = normalizeCount(value);
+  if (!count.ok) throw new Error("INVALID_STUDENT_COUNT");
+  return count.value;
+}
+
+function validatedStartedAt(value: unknown): DateKey {
+  if (value === undefined || value === null || value === "") return todayKey();
+  if (typeof value !== "string") throw new Error("INVALID_STARTED_AT");
+  const started = normalizeDateKey(value);
+  if (!started.ok) throw new Error("INVALID_STARTED_AT");
+  return started.value;
+}
+
 /**
  * One offline-safe batch creates a group and every student in it, then
  * counterService writes any carried-over counters in a follow-up batch.
+ *
+ * Everything is validated before the batch is created, so a malformed payload
+ * can never write a partial group or a document Firestore rejects.
  */
 export async function createGroupWithStudents(
   uid: string,
@@ -101,14 +197,18 @@ export async function createGroupWithStudents(
   studentInputs: readonly Omit<CreateStudentInput, "groupId">[],
   source: CounterSource,
 ): Promise<{ groupId: string; studentIds: string[] }> {
+  const name = validatedGroupName(groupInput.name);
+  const slots = validatedSlots(groupInput.slots);
+  const subject = optionalText(groupInput.subject);
+
   const { db } = getFirebase();
   const batch = writeBatch(db);
   const groupRef = doc(collection(db, groupsPath(uid)));
 
   batch.set(groupRef, {
-    name: groupInput.name.trim(),
-    ...(groupInput.subject?.trim() ? { subject: groupInput.subject.trim() } : {}),
-    slots: groupInput.slots,
+    name,
+    ...(subject ? { subject } : {}),
+    slots,
     active: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -118,17 +218,18 @@ export async function createGroupWithStudents(
   const studentIds: string[] = [];
   for (const input of studentInputs) {
     const ref = doc(collection(db, studentsPath(uid)));
-    const name = input.name.trim();
-    const phone = input.phone?.trim();
-    const note = input.note?.trim();
-    const startedAtKey = input.startedAtKey ?? todayKey();
-    const initialCounted = input.initialCounted ?? 0;
-    const initialPaid = input.initialPaid ?? 0;
+    const studentName = validatedStudentName(input.name);
+    const pricePerSession = validatedStudentPrice(input.pricePerSession);
+    const startedAtKey = validatedStartedAt(input.startedAtKey);
+    const initialCounted = validatedStudentCount(input.initialCounted);
+    const initialPaid = validatedStudentCount(input.initialPaid);
+    const phone = optionalText(input.phone);
+    const note = optionalText(input.note);
 
     batch.set(ref, {
-      name,
+      name: studentName,
       groupId: groupRef.id,
-      pricePerSession: input.pricePerSession,
+      pricePerSession,
       startedAtKey,
       active: true,
       ...(phone ? { phone } : {}),
@@ -143,9 +244,9 @@ export async function createGroupWithStudents(
 
     created.push({
       id: ref.id,
-      name,
+      name: studentName,
       groupId: groupRef.id,
-      pricePerSession: input.pricePerSession,
+      pricePerSession,
       startedAtKey,
       active: true,
       ...(phone ? { phone } : {}),

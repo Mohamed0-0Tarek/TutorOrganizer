@@ -18,6 +18,7 @@ import {
   attendanceDocPath,
   attendancePath,
   groupDocPath,
+  groupsPath,
   paymentsPath,
   sessionDocPath,
   sessionsPath,
@@ -328,5 +329,135 @@ describe("groups + students CRUD (Firestore emulator)", () => {
     expect(existingAfter.data()?.updatedAt).toEqual(
       existingBefore.data()?.updatedAt,
     );
+  }, 20_000);
+
+  it("creates a group from the propose_create_group shape with a subject", async () => {
+    const { groupId: newGroupId, studentIds } = await createGroupWithStudents(
+      uid,
+      {
+        name: "السبت 7 ب",
+        subject: "فيزياء",
+        slots: [{ weekday: 6, time: "17:00", durationMin: 45 }],
+      },
+      [
+        {
+          name: "هيثم",
+          pricePerSession: 70,
+          startedAtKey: DATE_KEY,
+          note: "متفوق",
+        },
+        { name: "محمود", pricePerSession: 70, startedAtKey: DATE_KEY },
+      ],
+      await readSource(),
+    );
+
+    const group = await getDoc(doc(db, groupDocPath(uid, newGroupId)));
+    expect(group.data()).toMatchObject({
+      name: "السبت 7 ب",
+      subject: "فيزياء",
+      slots: [{ weekday: 6, time: "17:00", durationMin: 45 }],
+      active: true,
+    });
+
+    const snapshots = await Promise.all(
+      studentIds.map((id) => getDoc(doc(db, studentDocPath(uid, id)))),
+    );
+    expect(
+      snapshots.every(
+        (snapshot) => snapshot.data()?.groupId === newGroupId,
+      ),
+    ).toBe(true);
+    expect(snapshots[0].data()?.note).toBe("متفوق");
+    expect(snapshots[1].data()).not.toHaveProperty("note");
+    expect(snapshots[0].data()).not.toHaveProperty("phone");
+  }, 20_000);
+
+  it("creates a group with no students and omits optional fields", async () => {
+    const before = await getDocs(collection(db, groupsPath(uid)));
+
+    const { groupId: newGroupId, studentIds } = await createGroupWithStudents(
+      uid,
+      {
+        name: "مجموعة فاضية",
+        subject: null as unknown as string,
+        slots: [{ weekday: 2, time: "12:00", durationMin: 60 }],
+      },
+      [],
+      await readSource(),
+    );
+
+    expect(studentIds).toEqual([]);
+    const group = await getDoc(doc(db, groupDocPath(uid, newGroupId)));
+    expect(group.data()?.name).toBe("مجموعة فاضية");
+    expect(group.data()).not.toHaveProperty("subject");
+
+    const after = await getDocs(collection(db, groupsPath(uid)));
+    expect(after.size).toBe(before.size + 1);
+  }, 20_000);
+
+  it("omits null/blank student optionals instead of writing invalid fields", async () => {
+    const { groupId: newGroupId, studentIds } = await createGroupWithStudents(
+      uid,
+      {
+        name: "مجموعة اختيارية",
+        slots: [{ weekday: 3, time: "11:00", durationMin: 60 }],
+      },
+      [
+        {
+          name: "نور",
+          pricePerSession: 50,
+          startedAtKey: DATE_KEY,
+          phone: null as unknown as string,
+          note: "   ",
+        },
+      ],
+      await readSource(),
+    );
+
+    const student = await getDoc(doc(db, studentDocPath(uid, studentIds[0])));
+    expect(student.data()?.groupId).toBe(newGroupId);
+    expect(student.data()).not.toHaveProperty("phone");
+    expect(student.data()).not.toHaveProperty("note");
+  }, 20_000);
+
+  it("rejects a malformed student payload before writing anything", async () => {
+    const before = await getDocs(collection(db, groupsPath(uid)));
+
+    await expect(
+      createGroupWithStudents(
+        uid,
+        {
+          name: "مجموعة غير صالحة",
+          slots: [{ weekday: 0, time: "13:00", durationMin: 60 }],
+        },
+        [
+          {
+            name: "أحمد",
+            pricePerSession: null as unknown as number,
+            startedAtKey: DATE_KEY,
+          },
+        ],
+        await readSource(),
+      ),
+    ).rejects.toThrow("INVALID_STUDENT_PRICE");
+
+    const after = await getDocs(collection(db, groupsPath(uid)));
+    expect(after.size).toBe(before.size);
+  }, 20_000);
+
+  it("rejects empty slots before writing anything", async () => {
+    const before = await getDocs(collection(db, groupsPath(uid)));
+
+    await expect(
+      createGroupWithStudents(
+        uid,
+        { name: "بدون مواعيد", slots: [] },
+        [],
+        await readSource(),
+      ),
+    ).rejects.toThrow("INVALID_GROUP_SLOTS");
+
+    const after = await getDocs(collection(db, groupsPath(uid)));
+    expect(after.size).toBe(before.size);
   }, 20_000);
 });

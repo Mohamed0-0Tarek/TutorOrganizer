@@ -409,6 +409,11 @@ export const en: DictShape = {
       model: "The assistant is unavailable now — try later.",
       audio: "I couldn't understand that audio — please type your question.",
       generic: "Something went wrong — try again.",
+      invalidProposal: "The proposal data is incomplete — edit it or ask the assistant again.",
+      notReady: "Your account isn't ready yet — wait a moment and try again.",
+      unsupported: "This proposal type isn't supported — ask the assistant again.",
+      permission: "You don't have permission to save — sign in again.",
+      saveFailed: "Couldn't save this proposal — try again.",
     },
   },
   errors: {

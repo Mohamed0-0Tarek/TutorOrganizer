@@ -15,23 +15,62 @@ import {
 } from "@/data/services/enrollmentService";
 import { recordPayment } from "@/data/services/paymentService";
 import { cancelSession } from "@/data/services/sessionService";
-import type { CreateStudentInput } from "@/data/services/studentService";
+import {
+  normalizeAddStudentsProposal,
+  normalizeCreateGroupProposal,
+  normalizeProposalType,
+} from "@/domain/aiProposalParams";
 import { formatTime, todayKey } from "@/domain/dateKey";
 import { formatMoney } from "@/domain/money";
-import type { Slot } from "@/domain/types";
-import {
-  normalizeCount,
-  normalizeName,
-  normalizePrice,
-  normalizeSlot,
-} from "@/domain/validation";
 import { format } from "@/i18n";
 import { useI18n } from "@/i18n/I18nProvider";
 import { weekdayLabel } from "@/lib/weekdays";
 
 type Message = { role: "user" | "assistant"; text: string };
-type Proposal = { type: string; params: Record<string, unknown> };
+type Proposal = { id: string; type: string; params: Record<string, unknown> };
 type Candidate = { id: string; name: string; groupName: string };
+
+type ProposalErrorKey =
+  | "invalidProposal"
+  | "notReady"
+  | "unsupported"
+  | "permission"
+  | "network"
+  | "saveFailed";
+
+class ProposalFailure extends Error {
+  code: ProposalErrorKey;
+
+  constructor(code: ProposalErrorKey, message: string) {
+    super(message);
+    this.name = "ProposalFailure";
+    this.code = code;
+  }
+}
+
+function proposalErrorKey(error: unknown): ProposalErrorKey {
+  if (error instanceof ProposalFailure) return error.code;
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code: unknown }).code)
+      : "";
+  if (code.startsWith("permission-denied")) return "permission";
+  if (
+    code === "unavailable" ||
+    code === "deadline-exceeded" ||
+    code === "network-request-failed"
+  ) {
+    return "network";
+  }
+  return "saveFailed";
+}
+
+let proposalSeq = 0;
+
+function nextProposalId(): string {
+  proposalSeq += 1;
+  return `proposal-${proposalSeq}-${Date.now()}`;
+}
 
 interface SpeechLike {
   lang: string;
@@ -53,73 +92,13 @@ function toBase64(buffer: ArrayBuffer): string {
   return btoa(text);
 }
 
-/** Defensive normalization of model/edited-JSON params before any write. */
-function normalizeProposalStudents(
-  raw: unknown,
-  defaultPrice: number,
-): { inputs: Array<Omit<CreateStudentInput, "groupId">>; ok: boolean } {
-  if (!Array.isArray(raw)) return { inputs: [], ok: false };
-  const inputs: Array<Omit<CreateStudentInput, "groupId">> = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") return { inputs: [], ok: false };
-    const entry = item as Record<string, unknown>;
-    const name = normalizeName(String(entry.name ?? ""));
-    if (!name.ok) return { inputs: [], ok: false };
-    const price =
-      entry.pricePerSession === undefined
-        ? { ok: true as const, value: defaultPrice }
-        : normalizePrice(entry.pricePerSession as string | number);
-    if (!price.ok) return { inputs: [], ok: false };
-    const counted =
-      entry.initialCounted === undefined
-        ? { ok: true as const, value: 0 }
-        : normalizeCount(entry.initialCounted as string | number);
-    if (!counted.ok) return { inputs: [], ok: false };
-    const paid =
-      entry.initialPaid === undefined
-        ? { ok: true as const, value: 0 }
-        : normalizeCount(entry.initialPaid as string | number);
-    if (!paid.ok) return { inputs: [], ok: false };
-    const note =
-      typeof entry.note === "string" && entry.note.trim()
-        ? entry.note.trim()
-        : undefined;
-    inputs.push({
-      name: name.value,
-      pricePerSession: price.value,
-      initialCounted: counted.value,
-      initialPaid: paid.value,
-      ...(note ? { note } : {}),
-    });
-  }
-  return { inputs, ok: true };
-}
-
-function normalizeProposalSlots(
-  raw: unknown,
-): { slots: Slot[]; ok: boolean } {
-  if (!Array.isArray(raw)) return { slots: [], ok: false };
-  const slots: Slot[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") return { slots: [], ok: false };
-    const entry = item as Record<string, unknown>;
-    const slot = normalizeSlot({
-      weekday: Number(entry.weekday),
-      time: String(entry.time ?? ""),
-      durationMin: entry.durationMin === undefined ? 60 : Number(entry.durationMin),
-    });
-    if (!slot.ok) return { slots: [], ok: false };
-    slots.push(slot.value);
-  }
-  return { slots, ok: true };
-}
-
 export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t, locale } = useI18n();
   const { getIdToken } = useAuth();
   const {
     uid,
     online,
+    groups,
     students,
     sessionsById,
     attendance,
@@ -133,6 +112,9 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
   const [listening, setListening] = useState(false);
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [proposalErrors, setProposalErrors] = useState<
+    Record<string, ProposalErrorKey>
+  >({});
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
@@ -207,6 +189,7 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
     setErrorKey(null);
     setResult(null);
     setProposals([]);
+    setProposalErrors({});
     setCandidates([]);
     if (text) setMessages((current) => [...current, { role: "user", text }]);
 
@@ -231,7 +214,7 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
       });
       const data = (await response.json().catch(() => ({}))) as {
         answer?: string;
-        proposals?: Proposal[];
+        proposals?: Array<{ type: string; params: Record<string, unknown> }>;
         needsClarification?: { candidates: Candidate[] };
         error?: string;
       };
@@ -245,7 +228,13 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
         ...current,
         { role: "assistant", text: data.answer ?? "" },
       ]);
-      setProposals(data.proposals ?? []);
+      setProposals(
+        (data.proposals ?? []).map((proposal) => ({
+          ...proposal,
+          id: nextProposalId(),
+          type: normalizeProposalType(proposal.type),
+        })),
+      );
       setCandidates(data.needsClarification?.candidates ?? []);
     } catch {
       setErrorKey("network");
@@ -334,121 +323,174 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
     })();
   }
 
-  async function runProposal(
-    proposal: Proposal,
-    params: Record<string, unknown>,
-    proposalIndex: number,
-  ) {
-    if (!uid) return;
+  function resolveGroupId(groupName: string): string {
+    const wanted = groupName.trim().replace(/\s+/g, " ").toLowerCase();
+    if (!wanted) return "";
+    const matches = groups.filter(
+      (group) =>
+        group.active &&
+        group.name.trim().replace(/\s+/g, " ").toLowerCase() === wanted,
+    );
+    return matches.length === 1 ? matches[0].id : "";
+  }
+
+  function clearProposalError(id: string) {
+    setProposalErrors((current) => {
+      if (!(id in current)) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }
+
+  async function runProposal(proposal: Proposal) {
+    const proposalId = proposal.id;
+    const params = proposal.params;
     setBusy(true);
     setErrorKey(null);
+    clearProposalError(proposalId);
+
     try {
-      if (proposal.type === "attendance") {
-        const resultFromSave = await saveLesson(uid, {
-          sessionId: String(params.sessionId),
-          absentIds: Array.isArray(params.absentIds)
-            ? params.absentIds.map(String)
-            : [],
-          source,
-        });
-        setResult(
-          resultFromSave.newlyDue.length > 0
-            ? format(t.attendance.newlyDue, { n: resultFromSave.newlyDue.length })
-            : t.attendance.savedBody,
-        );
-      } else if (proposal.type === "payment") {
-        await recordPayment(
-          uid,
-          {
-            studentId: String(params.studentId),
-            amount: Number(params.amount),
-            sessionsCovered: Number(params.sessionsCovered ?? settings.cycleLength),
-            dateKey: String(params.dateKey ?? todayKey()),
-            ...(typeof params.note === "string" ? { note: params.note } : {}),
-          },
-          source,
-        );
-        setResult(t.ai.resultBody);
-      } else if (proposal.type === "cancelSession") {
-        await cancelSession(uid, String(params.sessionId), undefined, source);
-        setResult(t.ai.resultBody);
-      } else if (proposal.type === "createGroup") {
-        const name = normalizeName(String(params.name ?? ""));
-        const slots = normalizeProposalSlots(params.slots);
-        const price = normalizePrice(String(params.defaultPrice ?? 50));
-        if (!name.ok || !slots.ok || !price.ok || slots.slots.length === 0) {
-          throw new Error("INVALID_PROPOSAL");
+      // A missing uid used to return silently; make it a visible, retryable error.
+      if (!uid) throw new ProposalFailure("notReady", "NOT_READY");
+
+      switch (proposal.type) {
+        case "attendance": {
+          const resultFromSave = await saveLesson(uid, {
+            sessionId: String(params.sessionId),
+            absentIds: Array.isArray(params.absentIds)
+              ? params.absentIds.map(String)
+              : [],
+            source,
+          });
+          setResult(
+            resultFromSave.newlyDue.length > 0
+              ? format(t.attendance.newlyDue, {
+                  n: resultFromSave.newlyDue.length,
+                })
+              : t.attendance.savedBody,
+          );
+          break;
         }
-        const students = normalizeProposalStudents(params.students ?? [], price.value);
-        if (!students.ok) throw new Error("INVALID_PROPOSAL");
-        const subject =
-          typeof params.subject === "string" && params.subject.trim()
-            ? params.subject.trim()
-            : undefined;
-        const { studentIds } = await createGroupWithStudents(
-          uid,
-          {
-            name: name.value,
-            ...(subject ? { subject } : {}),
-            slots: slots.slots,
-          },
-          students.inputs,
-          source,
-        );
-        setResult(
-          studentIds.length > 0
-            ? format(t.ai.createdGroupAndStudents, {
-                group: name.value,
-                n: studentIds.length,
-              })
-            : format(t.ai.createdGroup, { group: name.value }),
-        );
-      } else if (proposal.type === "addStudents") {
-        const groupId = String(params.groupId ?? "");
-        const groupName = String(params.groupName ?? "");
-        const price = normalizePrice(String(params.defaultPrice ?? 50));
-        const students = normalizeProposalStudents(
-          params.students,
-          price.ok ? price.value : 50,
-        );
-        if (
-          !groupId ||
-          !groupName ||
-          !price.ok ||
-          !students.ok ||
-          students.inputs.length === 0
-        ) {
-          throw new Error("INVALID_PROPOSAL");
+        case "payment": {
+          await recordPayment(
+            uid,
+            {
+              studentId: String(params.studentId),
+              amount: Number(params.amount),
+              sessionsCovered: Number(
+                params.sessionsCovered ?? settings.cycleLength,
+              ),
+              dateKey: String(params.dateKey ?? todayKey()),
+              ...(typeof params.note === "string" ? { note: params.note } : {}),
+            },
+            source,
+          );
+          setResult(t.ai.resultBody);
+          break;
         }
-        await bulkEnrollStudents(
-          uid,
-          students.inputs.map((student) => ({ ...student, groupId })),
-          source,
-        );
-        setResult(
-          format(t.ai.addedStudents, {
-            group: groupName,
-            n: students.inputs.length,
-          }),
-        );
-      } else if (proposal.type === "reminder") {
-        const text = String(params.text ?? "");
-        void navigator.clipboard?.writeText(text).catch(() => {});
-        const student = students.find((item) => item.id === params.studentId);
-        const phone = student?.phone?.replace(/[^\d]/g, "") ?? "";
-        window.open(
-          `https://wa.me/${phone}?text=${encodeURIComponent(text)}`,
-          "_blank",
-          "noreferrer",
-        );
-        setResult(t.dues.copied);
+        case "cancelSession": {
+          await cancelSession(uid, String(params.sessionId), undefined, source);
+          setResult(t.ai.resultBody);
+          break;
+        }
+        case "createGroup": {
+          const parsed = normalizeCreateGroupProposal(params);
+          if (!parsed.ok) {
+            throw new ProposalFailure("invalidProposal", parsed.error);
+          }
+          const { studentIds } = await createGroupWithStudents(
+            uid,
+            {
+              name: parsed.value.name,
+              ...(parsed.value.subject
+                ? { subject: parsed.value.subject }
+                : {}),
+              slots: parsed.value.slots,
+            },
+            parsed.value.students,
+            source,
+          );
+          setResult(
+            studentIds.length > 0
+              ? format(t.ai.createdGroupAndStudents, {
+                  group: parsed.value.name,
+                  n: studentIds.length,
+                })
+              : format(t.ai.createdGroup, { group: parsed.value.name }),
+          );
+          break;
+        }
+        case "addStudents": {
+          const parsed = normalizeAddStudentsProposal(params);
+          if (!parsed.ok) {
+            throw new ProposalFailure("invalidProposal", parsed.error);
+          }
+          const groupId =
+            parsed.value.groupId || resolveGroupId(parsed.value.groupName);
+          if (!groupId) {
+            throw new ProposalFailure("invalidProposal", "GROUP_NOT_FOUND");
+          }
+          await bulkEnrollStudents(
+            uid,
+            parsed.value.students.map((student) => ({ ...student, groupId })),
+            source,
+          );
+          const groupName =
+            parsed.value.groupName ||
+            groups.find((group) => group.id === groupId)?.name ||
+            "";
+          setResult(
+            format(t.ai.addedStudents, {
+              group: groupName,
+              n: parsed.value.students.length,
+            }),
+          );
+          break;
+        }
+        case "reminder": {
+          const text = String(params.text ?? "");
+          void navigator.clipboard?.writeText(text).catch(() => {});
+          const student = students.find((item) => item.id === params.studentId);
+          const phone = student?.phone?.replace(/[^\d]/g, "") ?? "";
+          window.open(
+            `https://wa.me/${phone}?text=${encodeURIComponent(text)}`,
+            "_blank",
+            "noreferrer",
+          );
+          setResult(t.dues.copied);
+          break;
+        }
+        default:
+          // Never remove a proposal we did not understand: that was a silent no-op.
+          throw new ProposalFailure(
+            "unsupported",
+            `UNSUPPORTED_${proposal.type || "EMPTY"}`,
+          );
       }
+
       setProposals((current) =>
-        current.filter((_, index) => index !== proposalIndex),
+        current.filter((item) => item.id !== proposalId),
       );
+      clearProposalError(proposalId);
       setEditing(null);
-    } catch {
-      setErrorKey("generic");
+    } catch (error) {
+      // Actionable but PII-free: type, error class, Firebase code and message.
+      const failure = error as {
+        name?: string;
+        code?: string;
+        message?: string;
+      };
+      console.error("ai_proposal_failed", {
+        type: proposal.type,
+        name: failure?.name ?? "Error",
+        code: failure?.code ?? null,
+        message: failure?.message ?? String(error),
+      });
+      setProposalErrors((current) => ({
+        ...current,
+        [proposalId]: proposalErrorKey(error),
+      }));
     } finally {
       setBusy(false);
     }
@@ -568,7 +610,12 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
             const entry = raw as Record<string, unknown>;
             const weekday = Number(entry.weekday);
             if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) continue;
-            const duration = Number(entry.durationMin ?? 60);
+            const duration =
+              entry.durationMin === undefined ||
+              entry.durationMin === null ||
+              entry.durationMin === ""
+                ? 60
+                : Number(entry.durationMin);
             lines.push(
               format(t.ai.proposalDetail.slot, {
                 day: weekdayLabel(t, weekday),
@@ -676,7 +723,7 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
           {proposals.map((proposal, index) => {
             const description = describeProposal(proposal);
             return (
-            <GlassCard key={index} className="self-start p-3">
+            <GlassCard key={proposal.id} className="self-start p-3">
               <p className="mb-1 text-[13px] font-semibold">{description.title}</p>
               {description.lines.length > 0 ? (
                 <ul className="mb-2 flex flex-col gap-1">
@@ -728,14 +775,23 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
                   cancelLabel={t.ai.cancel}
                   tone="primary"
                   busy={busy}
-                  onCancel={() =>
-                    setProposals((current) => current.filter((_, i) => i !== index))
-                  }
-                  onConfirm={() =>
-                    void runProposal(proposal, proposal.params, index)
-                  }
+                  onCancel={() => {
+                    setProposals((current) =>
+                      current.filter((item) => item.id !== proposal.id),
+                    );
+                    clearProposalError(proposal.id);
+                  }}
+                  onConfirm={() => void runProposal(proposal)}
                 />
               )}
+              {editing !== index && proposalErrors[proposal.id] ? (
+                <p
+                  role="alert"
+                  className="mt-2 rounded-btn bg-danger/10 px-2.5 py-2 text-[12px] leading-5 text-danger"
+                >
+                  {t.ai.errors[proposalErrors[proposal.id]]}
+                </p>
+              ) : null}
               {editing !== index ? (
                 <button
                   type="button"
