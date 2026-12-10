@@ -35,6 +35,7 @@ export default function SettingsPage() {
   const [cycleDraft, setCycleDraft] = useState(String(settings.cycleLength));
   const [currencyDraft, setCurrencyDraft] = useState(settings.currencyLabel);
   const [pending, setPending] = useState<Pending>(null);
+  const [signOutOpen, setSignOutOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,10 +88,14 @@ export default function SettingsPage() {
   }
 
   async function handleSignOut() {
-    if (!window.confirm(t.auth.signOutConfirm)) return;
     setSigningOut(true);
-    await signOut();
-    router.replace("/sign-in");
+    try {
+      await signOut();
+      router.replace("/sign-in");
+    } finally {
+      setSigningOut(false);
+      setSignOutOpen(false);
+    }
   }
 
   return (
@@ -232,7 +237,7 @@ export default function SettingsPage() {
         </p>
         <BigPrimaryButton
           variant="ghost"
-          onClick={() => void handleSignOut()}
+          onClick={() => setSignOutOpen(true)}
           disabled={signingOut}
         >
           <LogOut size={16} aria-hidden />
@@ -249,6 +254,22 @@ export default function SettingsPage() {
           {t.settings.backupNote}
         </p>
       </GlassCard>
+
+      <Sheet
+        open={signOutOpen}
+        onClose={() => setSignOutOpen(false)}
+        title={t.nav.signOut}
+      >
+        <ConfirmCard
+          title={t.auth.signOutConfirm}
+          confirmLabel={t.nav.signOut}
+          cancelLabel={t.common.cancel}
+          tone="danger"
+          busy={signingOut}
+          onCancel={() => setSignOutOpen(false)}
+          onConfirm={() => void handleSignOut()}
+        />
+      </Sheet>
 
       <Sheet
         open={pending !== null}

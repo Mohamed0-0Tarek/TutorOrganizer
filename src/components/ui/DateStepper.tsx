@@ -24,7 +24,7 @@ export function DateStepper({
         onClick={() => onChange(addDaysKey(value, -1))}
         className="press flex h-11 w-11 items-center justify-center rounded-btn text-muted hover:bg-white/60"
       >
-        <ChevronRight size={20} className="rtl:rotate-180" aria-hidden />
+        <ChevronLeft size={20} className="rtl:rotate-180" aria-hidden />
       </button>
 
       <div className="flex flex-col items-center">
@@ -54,7 +54,7 @@ export function DateStepper({
         onClick={() => onChange(addDaysKey(value, 1))}
         className="press flex h-11 w-11 items-center justify-center rounded-btn text-muted hover:bg-white/60"
       >
-        <ChevronLeft size={20} className="rtl:rotate-180" aria-hidden />
+        <ChevronRight size={20} className="rtl:rotate-180" aria-hidden />
       </button>
     </div>
   );

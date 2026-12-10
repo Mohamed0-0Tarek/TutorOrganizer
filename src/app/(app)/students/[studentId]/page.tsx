@@ -9,6 +9,7 @@ import {
   ArrowRight,
   CalendarDays,
   FolderOpen,
+  MessageCircle,
   MoveRight,
   Pencil,
   Phone,
@@ -34,6 +35,7 @@ import {
 import { computeAttendanceCycles } from "@/domain/counters";
 import { formatArabicDate } from "@/domain/dateKey";
 import { formatMoney } from "@/domain/money";
+import { telPhone, whatsappPhone } from "@/domain/phone";
 import type { Payment } from "@/domain/types";
 import { format } from "@/i18n";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -55,6 +57,7 @@ export default function StudentDetailPage() {
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
   const [paymentStartDelete, setPaymentStartDelete] = useState(false);
+  const [showAllAttendance, setShowAllAttendance] = useState(false);
 
   const student = students.find((item) => item.id === studentId);
   const group = groups.find((item) => item.id === student?.groupId);
@@ -94,7 +97,11 @@ export default function StudentDetailPage() {
   );
   const currency = settings.currencyLabel || t.common.currency;
 
-  const phoneDigits = student.phone?.replace(/[^\d+]/g, "") ?? "";
+  const phoneDigits = telPhone(student.phone);
+  const waDigits = whatsappPhone(student.phone);
+  const visibleAttendance = showAllAttendance
+    ? studentAttendance
+    : studentAttendance.slice(0, 12);
 
   return (
     <div className="flex flex-col gap-5">
@@ -152,6 +159,11 @@ export default function StudentDetailPage() {
                 .replace("{length}", String(settings.cycleLength))}
             </span>
           ) : null}
+          {student.note ? (
+            <span className="mt-1 text-[12.5px] leading-5 text-muted">
+              {student.note}
+            </span>
+          ) : null}
         </div>
       </GlassCard>
 
@@ -165,12 +177,12 @@ export default function StudentDetailPage() {
             {t.students.phone}
           </a>
           <a
-            href={`https://wa.me/${phoneDigits.replace(/^\+/, "")}`}
+            href={`https://wa.me/${waDigits}`}
             target="_blank"
             rel="noreferrer"
             className="press flex min-h-12 items-center justify-center gap-2 rounded-btn border border-white/70 bg-white/60 text-[14px] font-medium"
           >
-            <Wallet size={16} className="text-primary" aria-hidden />
+            <MessageCircle size={16} className="text-primary" aria-hidden />
             {t.dues.whatsapp}
           </a>
         </div>
@@ -335,26 +347,28 @@ export default function StudentDetailPage() {
             title={t.students.noHistory}
           />
         ) : (
-          <ul className="flex flex-col gap-2">
-            {studentAttendance.slice(0, 12).map((row) => {
-              const session = sessionsById.get(row.sessionId);
-              return (
-                <li
-                  key={row.id}
-                  className="glass-card flex items-center justify-between gap-2 px-3.5 py-3"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-[14px] font-medium">
-                      {session?.groupName ?? "—"}
-                    </p>
-                    <p className="text-[12px] text-muted">
-                      <NumberText>
-                        {formatArabicDate(
-                          row.dateKey,
-                          { day: "numeric", month: "short" },
-                          locale,
-                        )}
-                      </NumberText>
+          <>
+            <ul className="flex flex-col gap-2">
+              {visibleAttendance.map((row) => {
+                const session = sessionsById.get(row.sessionId);
+                const cancelled = session?.status === "cancelled";
+                return (
+                  <li
+                    key={row.id}
+                    className="glass-card flex items-center justify-between gap-2 px-3.5 py-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-[14px] font-medium">
+                        {session?.groupName ?? "—"}
+                      </p>
+                      <p className="text-[12px] text-muted">
+                        <NumberText>
+                          {formatArabicDate(
+                            row.dateKey,
+                            { day: "numeric", month: "short" },
+                            locale,
+                          )}
+                        </NumberText>
                       </p>
                       {cycleByRow.has(row.id) ? (
                         <StatusChip tone="neutral" className="mt-1">
@@ -364,17 +378,33 @@ export default function StudentDetailPage() {
                         </StatusChip>
                       ) : null}
                     </div>
-                    <StatusChip
-                      tone={row.status === "present" ? "success" : "danger"}
-                    >
-                    {row.status === "present"
-                      ? t.attendance.present
-                      : t.attendance.absent}
-                  </StatusChip>
-                </li>
-              );
-            })}
-          </ul>
+                    {cancelled ? (
+                      <StatusChip tone="danger">{t.schedule.cancelled}</StatusChip>
+                    ) : (
+                      <StatusChip
+                        tone={row.status === "present" ? "success" : "danger"}
+                      >
+                        {row.status === "present"
+                          ? t.attendance.present
+                          : t.attendance.absent}
+                      </StatusChip>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {studentAttendance.length > 12 ? (
+              <button
+                type="button"
+                onClick={() => setShowAllAttendance((current) => !current)}
+                className="press mt-2 flex min-h-10 w-full items-center justify-center rounded-btn border border-white/70 bg-white/60 text-[13px] font-medium text-primary-dark"
+              >
+                {showAllAttendance
+                  ? t.students.showLess
+                  : format(t.students.showAll, { n: studentAttendance.length })}
+              </button>
+            ) : null}
+          </>
         )}
       </section>
 
@@ -409,6 +439,9 @@ export default function StudentDetailPage() {
                     · <NumberText>{payment.sessionsCovered}</NumberText>{" "}
                     {t.today.sessionsToday}
                   </p>
+                  {payment.note ? (
+                    <p className="mt-0.5 text-[12px] text-muted">{payment.note}</p>
+                  ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
                   <button

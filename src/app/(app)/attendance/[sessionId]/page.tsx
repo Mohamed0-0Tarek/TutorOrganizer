@@ -51,6 +51,7 @@ export default function AttendancePage() {
           .map((row) => row.studentId),
       ),
   );
+  const attendanceTouched = useRef(false);
   const [note, setNote] = useState(session?.note ?? "");
   const noteTouched = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -75,6 +76,11 @@ export default function AttendancePage() {
     [students, session],
   );
 
+  const rosterIds = useMemo(
+    () => new Set(roster.map((student) => student.id)),
+    [roster],
+  );
+
   const changedRows = useMemo(() => {
     const changes = new Map<string, AttendanceStatus>();
     for (const student of roster) {
@@ -95,6 +101,22 @@ export default function AttendancePage() {
     changedRows.size > 0 || note.trim() !== (session?.note ?? "").trim();
 
   useEffect(() => {
+    attendanceTouched.current = false;
+    noteTouched.current = false;
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (attendanceTouched.current) return;
+    setAbsentIds(
+      new Set(
+        attendance
+          .filter((row) => row.sessionId === sessionId && row.status === "absent")
+          .map((row) => row.studentId),
+      ),
+    );
+  }, [attendance, sessionId]);
+
+  useEffect(() => {
     if (noteTouched.current) return;
     setNote(session?.note ?? "");
   }, [session?.note]);
@@ -110,6 +132,7 @@ export default function AttendancePage() {
   }, [dirty]);
 
   function toggle(studentId: string) {
+    attendanceTouched.current = true;
     setAbsentIds((current) => {
       const next = new Set(current);
       if (next.has(studentId)) {
@@ -131,11 +154,12 @@ export default function AttendancePage() {
     try {
       const lessonResult = await saveLesson(uid, {
         sessionId: session.id,
-        absentIds: [...absentIds],
+        absentIds: [...absentIds].filter((id) => rosterIds.has(id)),
         note,
         source,
       });
       setResult(lessonResult);
+      attendanceTouched.current = false;
       noteTouched.current = false;
     } catch {
       setMessage(t.forms.saveFailed);
@@ -183,7 +207,10 @@ export default function AttendancePage() {
     );
   }
 
-  const presentCount = roster.length - absentIds.size;
+  const rosterAbsentCount = [...absentIds].filter((id) =>
+    rosterIds.has(id),
+  ).length;
+  const presentCount = roster.length - rosterAbsentCount;
   const canSave =
     session.status !== "cancelled" && (session.status !== "completed" || dirty);
 

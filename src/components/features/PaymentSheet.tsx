@@ -164,7 +164,7 @@ export function PaymentSheet({
 
           <div className="grid grid-cols-2 gap-3">
             <Field
-              label={t.dues.amountDue}
+              label={t.students.paymentAmount}
               error={error === "invalidAmount" ? t.forms.invalidAmount : undefined}
             >
               <input
@@ -195,7 +195,7 @@ export function PaymentSheet({
             </Field>
           </div>
 
-          <Field label={t.students.startDate} error={error === "invalidDate" ? t.forms.invalidDate : undefined}>
+          <Field label={t.students.paymentDate} error={error === "invalidDate" ? t.forms.invalidDate : undefined}>
             <input
               type="date"
               dir="ltr"

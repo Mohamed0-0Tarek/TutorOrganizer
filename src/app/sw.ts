@@ -13,16 +13,21 @@ const serwist = new Serwist({
   clientsClaim: true,
   navigationPreload: true,
   runtimeCaching: [
-    ...defaultCache,
+    // Keep API routes and Firebase/Auth traffic strictly network-only before
+    // defaultCache's catch-all NetworkFirst/sameOrigin rules can match them.
     {
       matcher: ({ url }) => url.pathname.startsWith("/api/"),
       handler: new NetworkOnly(),
     },
     {
       matcher: ({ url }) =>
-        /googleapis|gstatic|firebase|identitytoolkit/.test(url.hostname),
+        !/(?:fonts\.googleapis\.com|fonts\.gstatic\.com)/.test(url.hostname) &&
+        /(?:googleapis|firebase|identitytoolkit|securetoken)/.test(
+          url.hostname,
+        ),
       handler: new NetworkOnly(),
     },
+    ...defaultCache,
   ],
   fallbacks: {
     entries: [

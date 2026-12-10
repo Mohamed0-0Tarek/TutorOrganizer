@@ -24,11 +24,12 @@ import { Sheet } from "@/components/ui/Sheet";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { useTutorData } from "@/data/provider/hooks";
 import { setGroupActive } from "@/data/services/groupService";
+import { formatTime } from "@/domain/dateKey";
 import { useI18n } from "@/i18n/I18nProvider";
 import { weekdayLabel } from "@/lib/weekdays";
 
 export default function GroupDetailPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const params = useParams();
   const raw = params.groupId;
   const groupId = Array.isArray(raw) ? raw[0] : raw;
@@ -106,7 +107,7 @@ export default function GroupDetailPage() {
                 <Clock size={15} className="text-primary" aria-hidden />
                 {weekdayLabel(t, slot.weekday)}
                 <span className="text-muted">·</span>
-                <NumberText>{slot.time}</NumberText>
+                <NumberText>{formatTime(slot.time, locale)}</NumberText>
                 <span className="text-muted">·</span>
                 <NumberText>{slot.durationMin}</NumberText>
                 <span className="text-[12px] text-muted">
@@ -185,13 +186,15 @@ export default function GroupDetailPage() {
         <SectionHeader
           title={t.students.title}
           action={
-            <Link
-              href={`/students/new?groupId=${group.id}`}
-              className="press flex min-h-9 items-center gap-1 rounded-full bg-primary px-3 text-[12.5px] font-semibold text-white"
-            >
-              <UserRound size={14} aria-hidden />
-              {t.students.addStudent}
-            </Link>
+            group.active ? (
+              <Link
+                href={`/students/new?groupId=${group.id}`}
+                className="press flex min-h-9 items-center gap-1 rounded-full bg-primary px-3 text-[12.5px] font-semibold text-white"
+              >
+                <UserRound size={14} aria-hidden />
+                {t.students.addStudent}
+              </Link>
+            ) : undefined
           }
         />
         {groupStudents.length === 0 ? (

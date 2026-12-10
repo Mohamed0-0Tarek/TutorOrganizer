@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useMemo } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import {
   TutorDataContext,
   type TutorData,
@@ -72,9 +72,32 @@ export function useDueStudents() {
   }, [students, balances, settings.cycleLength]);
 }
 
+/** Reactive Cairo `yyyy-MM-dd` that updates when the app resumes past midnight. */
+export function useCairoToday(): string {
+  const [today, setToday] = useState(() => todayKey());
+
+  useEffect(() => {
+    const refresh = () => {
+      const next = todayKey();
+      setToday((current) => (current === next ? current : next));
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+
+  return today;
+}
+
 export function useTodaySessions() {
   const { sessions } = useTutorData();
-  const key = todayKey();
+  const key = useCairoToday();
   return useMemo(
     () =>
       sessions

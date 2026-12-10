@@ -22,6 +22,7 @@ import {
 } from "@/domain/aiProposalParams";
 import { formatTime, todayKey } from "@/domain/dateKey";
 import { formatMoney } from "@/domain/money";
+import { whatsappPhone } from "@/domain/phone";
 import { normalizeDateKey } from "@/domain/validation";
 import { format } from "@/i18n";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -466,7 +467,7 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
           const text = String(params.text ?? "");
           void navigator.clipboard?.writeText(text).catch(() => {});
           const student = students.find((item) => item.id === params.studentId);
-          const phone = student?.phone?.replace(/[^\d]/g, "") ?? "";
+          const phone = whatsappPhone(student?.phone);
           window.open(
             `https://wa.me/${phone}?text=${encodeURIComponent(text)}`,
             "_blank",

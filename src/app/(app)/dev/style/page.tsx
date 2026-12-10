@@ -31,6 +31,10 @@ const swatches = [
 export default function StyleGalleryPage() {
   const { t } = useI18n();
 
+  if (process.env.NODE_ENV === "production") {
+    return null;
+  }
+
   return (
     <div className="flex flex-col gap-5">
       <div>

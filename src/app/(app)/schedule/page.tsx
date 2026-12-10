@@ -272,7 +272,7 @@ export default function SchedulePage() {
                 </select>
               </Field>
               <div className="grid grid-cols-2 gap-3">
-                <Field label={t.students.startDate}>
+                <Field label={t.schedule.sessionDate}>
                   <input
                     type="date"
                     dir="ltr"

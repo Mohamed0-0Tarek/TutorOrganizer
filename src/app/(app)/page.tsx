@@ -15,8 +15,8 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { PageHeader, SectionHeader } from "@/components/ui/Headers";
 import { NumberText } from "@/components/ui/NumberText";
 import { StatusChip } from "@/components/ui/StatusChip";
-import { useToday, useTutorData } from "@/data/provider/hooks";
-import { formatArabicDate, formatTime, todayKey } from "@/domain/dateKey";
+import { useCairoToday, useToday, useTutorData } from "@/data/provider/hooks";
+import { formatArabicDate, formatTime } from "@/domain/dateKey";
 import { computeGroupStatus } from "@/domain/groupPosition";
 import { formatMoney } from "@/domain/money";
 import { format } from "@/i18n";
@@ -29,6 +29,7 @@ export default function TodayPage() {
   const { sessions: todaysSessions, reminder, dueCount, dueTotal } = useToday();
 
   const mounted = useMounted();
+  const today = useCairoToday();
   const hour = new Date().getHours();
   const greeting =
     hour < 12
@@ -40,7 +41,7 @@ export default function TodayPage() {
   // Clock-dependent copy is only rendered after hydration (no mismatch, no
   // setState inside an effect).
   const header = mounted
-    ? { greeting, date: formatArabicDate(todayKey(), undefined, locale) }
+    ? { greeting, date: formatArabicDate(today, undefined, locale) }
     : { greeting: t.today.title, date: "" };
 
   const activeStudents = students.filter((student) => student.active);
@@ -107,7 +108,9 @@ export default function TodayPage() {
                 {todaysSessions.map((session) => {
                   const count = students.filter(
                     (student) =>
-                      student.active && student.groupId === session.groupId,
+                      student.active &&
+                      student.groupId === session.groupId &&
+                      student.startedAtKey <= session.dateKey,
                   ).length;
                   const tone =
                     session.status === "completed"

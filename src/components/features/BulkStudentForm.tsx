@@ -43,7 +43,7 @@ type Row = {
 };
 
 export function BulkStudentForm() {
-  const { t } = useI18n();
+  const { t, dir } = useI18n();
   const router = useRouter();
   const { uid, groups, settings, students, sessionsById, attendance, payments } =
     useTutorData();
@@ -539,7 +539,7 @@ export function BulkStudentForm() {
           <Field label={t.bulk.pasteNames}>
             <textarea
               rows={8}
-              dir="rtl"
+              dir={dir}
               placeholder={t.bulk.pastePlaceholder}
               className={inputClass}
               value={pasteText}

@@ -11,6 +11,7 @@ import { NumberText } from "@/components/ui/NumberText";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { useDueStudents, useTutorData } from "@/data/provider/hooks";
 import { formatMoney } from "@/domain/money";
+import { whatsappPhone } from "@/domain/phone";
 import type { Student, StudentBalance } from "@/domain/types";
 import { format } from "@/i18n";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -36,7 +37,7 @@ export default function DuesPage() {
     });
     void navigator.clipboard?.writeText(text).catch(() => {});
     setNotice(t.dues.copied);
-    const phone = target.student.phone?.replace(/[^\d]/g, "") ?? "";
+    const phone = whatsappPhone(target.student.phone);
     window.open(
       `https://wa.me/${phone}?text=${encodeURIComponent(text)}`,
       "_blank",

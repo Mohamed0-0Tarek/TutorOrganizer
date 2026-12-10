@@ -91,7 +91,9 @@ export default function StatsPage() {
   const hasData =
     stats.collected > 0 ||
     stats.byGroup.some((row) => row.total > 0) ||
-    stats.absences.length > 0;
+    stats.absences.length > 0 ||
+    stats.income.some((row) => row.amount > 0) ||
+    stats.slow.length > 0;
 
   const tick = { fontSize: 10, fill: "#7a7468" };
 
@@ -106,7 +108,7 @@ export default function StatsPage() {
           onClick={() => setMonthKey(shiftMonthKey(monthKey, -1))}
           className="press flex h-11 w-11 items-center justify-center rounded-btn text-muted hover:bg-white/60"
         >
-          <ChevronRight size={20} className="rtl:rotate-180" aria-hidden />
+          <ChevronLeft size={20} className="rtl:rotate-180" aria-hidden />
         </button>
         <p className="text-[15px] font-semibold">{monthLabel(monthKey, true, locale)}</p>
         <button
@@ -115,7 +117,7 @@ export default function StatsPage() {
           onClick={() => setMonthKey(shiftMonthKey(monthKey, 1))}
           className="press flex h-11 w-11 items-center justify-center rounded-btn text-muted hover:bg-white/60"
         >
-          <ChevronLeft size={20} className="rtl:rotate-180" aria-hidden />
+          <ChevronRight size={20} className="rtl:rotate-180" aria-hidden />
         </button>
       </div>
 

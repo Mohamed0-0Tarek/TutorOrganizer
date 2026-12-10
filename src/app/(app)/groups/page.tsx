@@ -8,12 +8,13 @@ import { PageHeader } from "@/components/ui/Headers";
 import { NumberText } from "@/components/ui/NumberText";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { useTutorData } from "@/data/provider/hooks";
+import { formatTime } from "@/domain/dateKey";
 import { computeGroupStatus } from "@/domain/groupPosition";
 import { useI18n } from "@/i18n/I18nProvider";
 import { weekdayLabel } from "@/lib/weekdays";
 
 export default function GroupsPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { groups, students, balances, settings } = useTutorData();
 
   const sorted = [...groups].sort(
@@ -82,7 +83,7 @@ export default function GroupsPage() {
                       {group.slots.map((slot, index) => (
                         <span key={`${slot.weekday}-${slot.time}-${index}`}>
                           {weekdayLabel(t, slot.weekday)} ·{" "}
-                          <NumberText>{slot.time}</NumberText>
+                          <NumberText>{formatTime(slot.time, locale)}</NumberText>
                         </span>
                       ))}
                     </div>
