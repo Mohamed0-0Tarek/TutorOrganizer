@@ -1,5 +1,9 @@
 import { GoogleGenAI, type Content, type Part } from "@google/genai";
-import { parseAssistantReply, type AssistantReply } from "./schema";
+import {
+  parseAssistantReply,
+  type AssistantReply,
+  type HistoryMessage,
+} from "./schema";
 import {
   AI_TOOLS,
   ClarificationNeeded,
@@ -12,6 +16,7 @@ export interface RunInput {
   locale: "ar" | "en";
   text?: string;
   audio?: { base64: string; mimeType: string };
+  history?: HistoryMessage[];
   ctx: ToolContext;
   state: State;
   system: string;
@@ -50,6 +55,32 @@ Reply with JSON only: {"answer":"...", "proposals":[]}.
   return locale === "ar" ? arabic : english;
 }
 
+function buildGeminiContents(
+  history: HistoryMessage[] | undefined,
+  currentParts: Part[],
+): Content[] {
+  const contents: Content[] = [];
+  for (const item of history ?? []) {
+    const text = item.text.trim();
+    if (!text) continue;
+    const role = item.role === "assistant" ? "model" : "user";
+    if (contents.length === 0 && role === "model") continue;
+    const prev = contents[contents.length - 1];
+    if (prev && prev.role === role) {
+      prev.parts = [...(prev.parts ?? []), { text }];
+    } else {
+      contents.push({ role, parts: [{ text }] });
+    }
+  }
+  const prev = contents[contents.length - 1];
+  if (prev && prev.role === "user") {
+    prev.parts = [...(prev.parts ?? []), ...currentParts];
+  } else {
+    contents.push({ role: "user", parts: currentParts });
+  }
+  return contents;
+}
+
 /** Gemini (primary). Keeps raw model parts so thought_signature survives. */
 export async function runGemini(
   input: RunInput,
@@ -68,7 +99,7 @@ export async function runGemini(
       },
     });
   }
-  const contents: Content[] = [{ role: "user", parts }];
+  const contents = buildGeminiContents(input.history, parts);
 
   const ai = new GoogleGenAI({ apiKey });
 
@@ -168,6 +199,9 @@ export async function runGroq(input: RunInput): Promise<AssistantReply> {
   const model = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
   const messages: GroqMessage[] = [
     { role: "system", content: input.system },
+    ...(input.history ?? [])
+      .filter((item) => item.text.trim())
+      .map((item) => ({ role: item.role, content: item.text.trim() })),
     {
       role: "user",
       content: input.text || "اكتب سؤالك بدل التسجيل الصوتي.",

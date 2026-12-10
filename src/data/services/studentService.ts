@@ -6,7 +6,7 @@ import {
   updateDoc,
   writeBatch,
 } from "firebase/firestore";
-import { definedFields } from "./cleanPatch";
+import { updateFields } from "./cleanPatch";
 import { getFirebase } from "@/data/firebase/client";
 import { studentDocPath, studentsPath } from "@/data/paths";
 import { todayKey } from "@/domain/dateKey";
@@ -105,14 +105,32 @@ export async function createStudentsBatch(
   return { ids, created };
 }
 
+export type UpdateStudentPatch = Partial<
+  Omit<CreateStudentInput, "phone" | "note">
+> & {
+  active?: boolean;
+  phone?: string | null;
+  note?: string | null;
+};
+
 export async function updateStudent(
   uid: string,
   studentId: string,
-  patch: Partial<CreateStudentInput> & { active?: boolean },
+  patch: UpdateStudentPatch,
 ): Promise<void> {
   const { db } = getFirebase();
+  const normalized: UpdateStudentPatch = {
+    ...patch,
+    ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+    ...(patch.phone !== undefined
+      ? { phone: typeof patch.phone === "string" ? patch.phone.trim() || null : null }
+      : {}),
+    ...(patch.note !== undefined
+      ? { note: typeof patch.note === "string" ? patch.note.trim() || null : null }
+      : {}),
+  };
   await updateDoc(doc(db, studentDocPath(uid, studentId)), {
-    ...definedFields(patch as Record<string, unknown>),
+    ...updateFields(normalized as Record<string, unknown>),
     updatedAt: serverTimestamp(),
   });
 }

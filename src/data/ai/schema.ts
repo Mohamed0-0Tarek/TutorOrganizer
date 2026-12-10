@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+export const HistoryMessageSchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  text: z.string().trim().min(1).max(2000),
+});
+
+export type HistoryMessage = z.infer<typeof HistoryMessageSchema>;
+
 export const AssistantBodySchema = z
   .object({
     text: z.string().trim().min(1).max(1000).optional(),
@@ -9,6 +16,7 @@ export const AssistantBodySchema = z
         mimeType: z.string().min(1).max(100),
       })
       .optional(),
+    history: z.array(HistoryMessageSchema).max(12).optional(),
     locale: z.enum(["ar", "en"]),
     clientToday: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   })

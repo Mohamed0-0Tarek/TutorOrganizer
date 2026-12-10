@@ -1,6 +1,6 @@
 import { nextDateKeys, weekdayOfKey } from "./dateKey";
 import { regularSessionId } from "./sessionId";
-import type { DateKey, Group, Session } from "./types";
+import type { Attendance, DateKey, Group, Session } from "./types";
 
 /**
  * Number of Cairo days materialised ahead of the tutor, including today.
@@ -12,22 +12,30 @@ export interface GenerationInput {
   groups: readonly Group[];
   sessions: readonly Session[];
   today: DateKey;
+  attendance?: readonly Attendance[];
 }
 
 export type GenerationChange =
   | { kind: "create"; session: Session }
-  | { kind: "updateTime"; id: string; time: string };
+  | { kind: "updateTime"; id: string; time: string }
+  | { kind: "delete"; id: string };
 
 /**
  * Pure planner. Existing documents are never resurrected or duplicated: the
  * deterministic id is the uniqueness constraint. Only a *future, scheduled*
  * regular lesson follows a slot time edit.
  *
+ * Unmatched regular `scheduled` lessons from `today` onward (e.g. after a
+ * group is archived or a weekday slot is removed) are deleted ONLY when they
+ * have zero attendance rows. Completed, cancelled, extra, and past sessions
+ * are never deleted.
+ *
  * Extras (`_2`, `_3`, …) are deliberately outside the generator's scope.
  */
 export function planGeneration(input: GenerationInput): GenerationChange[] {
-  const { groups, sessions, today } = input;
+  const { groups, sessions, today, attendance = [] } = input;
   const byId = new Map(sessions.map((session) => [session.id, session]));
+  const attendedSessionIds = new Set(attendance.map((row) => row.sessionId));
   const dates = nextDateKeys(today, GENERATION_HORIZON_DAYS);
   const changes: GenerationChange[] = [];
   const seen = new Set<string>();
@@ -70,6 +78,18 @@ export function planGeneration(input: GenerationInput): GenerationChange[] {
           changes.push({ kind: "updateTime", id, time: slot.time });
         }
       }
+    }
+  }
+
+  for (const session of sessions) {
+    if (
+      session.type === "regular" &&
+      session.status === "scheduled" &&
+      session.dateKey >= today &&
+      !seen.has(session.id) &&
+      !attendedSessionIds.has(session.id)
+    ) {
+      changes.push({ kind: "delete", id: session.id });
     }
   }
 

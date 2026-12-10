@@ -143,13 +143,18 @@ export async function setAttendanceStatus(
     dateKey: input.dateKey,
     status: input.status,
   };
-  const rows = [
-    ...input.source.attendance.filter((row) => row.id !== input.attendanceId),
-    updated,
-  ];
-  const counters = computeCounters(
-    withLesson(input.source, input.sessionId, rows, "completed"),
-  );
+  const sessionsById = new Map(input.source.sessionsById);
+  const session = sessionsById.get(input.sessionId);
+  if (session) sessionsById.set(input.sessionId, { ...session, status: "completed" });
+
+  const counters = computeCounters({
+    ...input.source,
+    sessionsById,
+    attendance: [
+      ...input.source.attendance.filter((row) => row.id !== input.attendanceId),
+      updated,
+    ],
+  });
 
   const batch = writeBatch(db);
   batch.set(doc(db, attendanceDocPath(uid, input.attendanceId)), {

@@ -1,4 +1,5 @@
 import type { Dict } from "@/i18n";
+import type { Weekday } from "@/domain/types";
 
 const ORDER = [
   "sunday",
@@ -15,6 +16,12 @@ export function weekdayLabel(t: Dict, weekday: number): string {
   return t.settings.weekdays[key];
 }
 
-export function weekdayOptions(t: Dict): Array<{ value: number; label: string }> {
-  return ORDER.map((_, index) => ({ value: index, label: weekdayLabel(t, index) }));
+export function weekdayOptions(
+  t: Dict,
+  weekStartsOn: Weekday = 0,
+): Array<{ value: number; label: string }> {
+  return ORDER.map((_, offset) => {
+    const day = (weekStartsOn + offset) % 7;
+    return { value: day, label: weekdayLabel(t, day) };
+  });
 }

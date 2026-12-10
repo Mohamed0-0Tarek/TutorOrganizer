@@ -22,6 +22,7 @@ import {
 } from "@/domain/aiProposalParams";
 import { formatTime, todayKey } from "@/domain/dateKey";
 import { formatMoney } from "@/domain/money";
+import { normalizeDateKey } from "@/domain/validation";
 import { format } from "@/i18n";
 import { useI18n } from "@/i18n/I18nProvider";
 import { weekdayLabel } from "@/lib/weekdays";
@@ -191,7 +192,13 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
     setProposals([]);
     setProposalErrors({});
     setCandidates([]);
-    if (text) setMessages((current) => [...current, { role: "user", text }]);
+    const history = messages
+      .filter((message) => message.text.trim().length > 0)
+      .slice(-8);
+    const userDisplay = text || (audio ? t.ai.voiceMessage : "");
+    if (userDisplay) {
+      setMessages((current) => [...current, { role: "user", text: userDisplay }]);
+    }
 
     try {
       const token = await getIdToken();
@@ -208,6 +215,7 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
         body: JSON.stringify({
           ...(text ? { text } : {}),
           ...(audio ? { audio } : {}),
+          ...(history.length > 0 ? { history } : {}),
           locale,
           clientToday: todayKey(),
         }),
@@ -253,7 +261,7 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
 
     if (Recognizer) {
       const recognition = new Recognizer();
-      recognition.lang = "ar-EG";
+      recognition.lang = locale === "en" ? "en-US" : "ar-EG";
       recognition.interimResults = false;
       recognition.onresult = (event) => {
         setInput(event.results[0][0].transcript);
@@ -373,6 +381,10 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
           break;
         }
         case "payment": {
+          const date = normalizeDateKey(String(params.dateKey ?? todayKey()));
+          if (!date.ok) {
+            throw new ProposalFailure("invalidProposal", "INVALID_DATE");
+          }
           await recordPayment(
             uid,
             {
@@ -381,8 +393,10 @@ export function AiSheet({ open, onClose }: { open: boolean; onClose: () => void 
               sessionsCovered: Number(
                 params.sessionsCovered ?? settings.cycleLength,
               ),
-              dateKey: String(params.dateKey ?? todayKey()),
-              ...(typeof params.note === "string" ? { note: params.note } : {}),
+              dateKey: date.value,
+              ...(typeof params.note === "string" && params.note.trim()
+                ? { note: params.note.trim() }
+                : {}),
             },
             source,
           );

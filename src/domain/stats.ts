@@ -38,11 +38,21 @@ export function collectedInMonth(
 
 export function outstandingNow(
   balances: ReadonlyMap<string, StudentBalance>,
+  students?: readonly Pick<Student, "id" | "active">[],
 ): number {
-  return [...balances.values()].reduce(
-    (sum, balance) => sum + Math.max(0, balance.amountDue),
-    0,
-  );
+  if (!students) {
+    return [...balances.values()].reduce(
+      (sum, balance) => sum + Math.max(0, balance.amountDue),
+      0,
+    );
+  }
+  return students
+    .filter((student) => student.active)
+    .reduce(
+      (sum, student) =>
+        sum + Math.max(0, balances.get(student.id)?.amountDue ?? 0),
+      0,
+    );
 }
 
 /**

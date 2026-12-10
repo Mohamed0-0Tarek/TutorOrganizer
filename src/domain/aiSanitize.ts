@@ -1,3 +1,11 @@
+const ID_KEYS = new Set([
+  "id",
+  "studentId",
+  "sessionId",
+  "groupId",
+  "existingGroupId",
+]);
+
 /** Never send parent phone numbers (or any long digit run) to the model. */
 export function redactPhones(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -21,7 +29,11 @@ export function redactStrings<T>(value: T): T {
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [
         key,
-        typeof item === "string" ? redactPhones(item) : redactStrings(item),
+        typeof item === "string"
+          ? ID_KEYS.has(key)
+            ? item
+            : redactPhones(item)
+          : redactStrings(item),
       ]),
     ) as T;
   }

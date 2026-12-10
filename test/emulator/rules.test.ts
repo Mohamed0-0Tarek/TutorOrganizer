@@ -61,6 +61,14 @@ describe("firestore rules", () => {
     );
   });
 
+  it("denies client reads and writes to users/{uid}/meta", async () => {
+    const db = testEnv.authenticatedContext("alice").firestore();
+    await assertFails(getDoc(doc(db, "users/alice/meta/aiUsage")));
+    await assertFails(
+      setDoc(doc(db, "users/alice/meta/aiUsage"), { count: 0 }),
+    );
+  });
+
   it("denies anonymous access", async () => {
     const db = testEnv.unauthenticatedContext().firestore();
     await assertFails(getDoc(doc(db, "users/alice")));

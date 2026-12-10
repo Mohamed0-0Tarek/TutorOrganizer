@@ -13,7 +13,7 @@ import {
   appendCounterUpdates,
   type CounterSource,
 } from "./counterService";
-import { definedFields } from "./cleanPatch";
+import { updateFields } from "./cleanPatch";
 
 export interface RecordPaymentInput {
   studentId: string;
@@ -77,15 +77,36 @@ export async function recordPayment(
   return ref.id;
 }
 
+export type UpdatePaymentPatch = Partial<Omit<RecordPaymentInput, "note">> & {
+  note?: string | null;
+};
+
 export async function updatePayment(
   uid: string,
   paymentId: string,
-  patch: Partial<RecordPaymentInput>,
+  patch: UpdatePaymentPatch,
   source: CounterSource,
 ): Promise<void> {
   const current = source.payments.find((payment) => payment.id === paymentId);
   if (!current) throw new Error("PAYMENT_NOT_FOUND");
-  const next: Payment = { ...current, ...patch };
+  const normalizedNote =
+    patch.note !== undefined
+      ? typeof patch.note === "string"
+        ? patch.note.trim() || null
+        : null
+      : undefined;
+  const normalizedPatch: UpdatePaymentPatch = {
+    ...patch,
+    ...(normalizedNote !== undefined ? { note: normalizedNote } : {}),
+  };
+  const next: Payment = {
+    ...current,
+    ...patch,
+    note:
+      normalizedNote === null
+        ? undefined
+        : (normalizedNote ?? current.note),
+  };
   validate({
     studentId: next.studentId,
     dateKey: next.dateKey,
@@ -96,7 +117,7 @@ export async function updatePayment(
   const { db } = getFirebase();
   const batch = writeBatch(db);
   batch.update(doc(db, paymentDocPath(uid, paymentId)), {
-    ...definedFields(patch as Record<string, unknown>),
+    ...updateFields(normalizedPatch as Record<string, unknown>),
     updatedAt: serverTimestamp(),
   });
   persist(batch, db, uid, source, prospectivePayments(source, { kind: "update", id: paymentId, payment: next }));

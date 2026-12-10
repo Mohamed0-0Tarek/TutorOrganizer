@@ -358,6 +358,7 @@ export const ar = {
     placeholder: "اكتب سؤالك…",
     send: "إرسال",
     mic: "تسجيل صوتي",
+    voiceMessage: "🎤 رسالة صوتية",
     listening: "بسمع…",
     thinking: "بفكّر…",
     offline: "المساعد هيشتغل لما تتصل بالإنترنت.",

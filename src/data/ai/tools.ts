@@ -17,6 +17,7 @@ import {
 } from "@/data/mappers";
 import { needsReminder, computeStudentBalance } from "@/domain/balanceCalculator";
 import { computeCounters } from "@/domain/counters";
+import { isValidDateKey } from "@/domain/dateKey";
 import { expectedCycleAmount, formatMoney } from "@/domain/money";
 import { computeGroupStatus } from "@/domain/groupPosition";
 import {
@@ -359,13 +360,15 @@ async function execute(
 
     case "get_group_status": {
       return {
-        groups: state.groups.map((group) => {
-          const status = computeGroupStatus(
-            state.students.filter((student) => student.groupId === group.id),
-            state.balances,
-          );
-          return { id: group.id, name: group.name, ...status };
-        }),
+        groups: state.groups
+          .filter((group) => group.active)
+          .map((group) => {
+            const status = computeGroupStatus(
+              state.students.filter((student) => student.groupId === group.id),
+              state.balances,
+            );
+            return { id: group.id, name: group.name, ...status };
+          }),
       };
     }
 
@@ -454,7 +457,8 @@ async function execute(
         ? { price: explicit.value, inferred: false }
         : { price: defaultPriceFor(state), inferred: true };
       const studentsResult =
-        args.students === undefined
+        args.students === undefined ||
+        (Array.isArray(args.students) && args.students.length === 0)
           ? { students: [], assumed: false }
           : normalizeProposedStudents(args.students, fallback);
       if ("error" in studentsResult) return studentsResult;
@@ -559,13 +563,15 @@ async function execute(
       if (!Number.isInteger(sessionsCovered) || sessionsCovered < 1) {
         throw new Error("INVALID_SESSIONS");
       }
+      const dateKey = args.dateKey === undefined ? ctx.clientToday : args.dateKey;
+      if (!isValidDateKey(dateKey)) throw new Error("INVALID_DATE");
       return {
         type: "payment",
         params: {
           studentId: student.id,
           amount,
           sessionsCovered,
-          dateKey: typeof args.dateKey === "string" ? args.dateKey : ctx.clientToday,
+          dateKey,
           ...(typeof args.note === "string" ? { note: args.note } : {}),
         },
       };

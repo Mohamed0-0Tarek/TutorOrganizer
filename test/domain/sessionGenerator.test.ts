@@ -6,7 +6,7 @@ import {
   type GenerationChange,
 } from "@/domain/sessionGenerator";
 import { extraSessionId, regularSessionId } from "@/domain/sessionId";
-import type { Group, Session } from "@/domain/types";
+import type { Attendance, Group, Session } from "@/domain/types";
 
 const today = "2026-11-24"; // Tuesday
 
@@ -129,5 +129,120 @@ describe("planGeneration", () => {
       regularSessionId("g1", today),
     );
     expect(changes.map((item) => item.id)).not.toContain(extra.id);
+  });
+
+  it("deletes today's and future unmatched scheduled regular sessions only when they have zero attendance", () => {
+    const tuesday = weekdayOfKey(today);
+    const wednesdayKey = addDaysKey(today, 1);
+    const nextTuesdayKey = addDaysKey(today, 7);
+    const yesterdayKey = addDaysKey(today, -1);
+
+    const todayOrphan: Session = {
+      id: regularSessionId("g1", today),
+      groupId: "g1",
+      groupName: "Group g1",
+      dateKey: today,
+      time: "17:00",
+      type: "regular",
+      status: "scheduled",
+    };
+    const futureOrphan: Session = {
+      ...todayOrphan,
+      id: regularSessionId("g1", nextTuesdayKey),
+      dateKey: nextTuesdayKey,
+    };
+    const futureWithAttendance: Session = {
+      ...todayOrphan,
+      id: regularSessionId("g2", nextTuesdayKey),
+      groupId: "g2",
+      dateKey: nextTuesdayKey,
+    };
+    const pastScheduled: Session = {
+      ...todayOrphan,
+      id: regularSessionId("g1", yesterdayKey),
+      dateKey: yesterdayKey,
+    };
+    const completedOrphan: Session = {
+      ...todayOrphan,
+      id: regularSessionId("g3", today),
+      groupId: "g3",
+      status: "completed",
+    };
+    const cancelledOrphan: Session = {
+      ...todayOrphan,
+      id: regularSessionId("g4", today),
+      groupId: "g4",
+      status: "cancelled",
+    };
+    const extraOrphan: Session = {
+      ...todayOrphan,
+      id: extraSessionId("g1", today, 2),
+      type: "extra",
+    };
+
+    const attendance: Attendance[] = [
+      {
+        id: `${futureWithAttendance.id}_s1`,
+        sessionId: futureWithAttendance.id,
+        studentId: "s1",
+        groupId: "g2",
+        dateKey: nextTuesdayKey,
+        status: "present",
+      },
+    ];
+
+    // Group g1 moved from Tuesday to Wednesday; g2 is archived.
+    const changes = planGeneration({
+      groups: [
+        group("g1", weekdayOfKey(wednesdayKey)),
+        { ...group("g2", tuesday), active: false },
+      ],
+      sessions: [
+        todayOrphan,
+        futureOrphan,
+        futureWithAttendance,
+        pastScheduled,
+        completedOrphan,
+        cancelledOrphan,
+        extraOrphan,
+      ],
+      attendance,
+      today,
+    });
+
+    const deleted = changes
+      .filter((change): change is Extract<GenerationChange, { kind: "delete" }> => change.kind === "delete")
+      .map((change) => change.id);
+
+    expect(deleted).toEqual([todayOrphan.id, futureOrphan.id]);
+  });
+
+  it("updates slot time on future scheduled sessions without creating duplicates or deleting today", () => {
+    const tuesday = weekdayOfKey(today);
+    const futureKey = addDaysKey(today, 7);
+    const todaySession: Session = {
+      id: regularSessionId("g1", today),
+      groupId: "g1",
+      groupName: "Group g1",
+      dateKey: today,
+      time: "17:00",
+      type: "regular",
+      status: "scheduled",
+    };
+    const futureSession: Session = {
+      ...todaySession,
+      id: regularSessionId("g1", futureKey),
+      dateKey: futureKey,
+    };
+
+    const changes = planGeneration({
+      groups: [group("g1", tuesday, "19:30")],
+      sessions: [todaySession, futureSession],
+      today,
+    });
+
+    expect(changes).toEqual([
+      { kind: "updateTime", id: futureSession.id, time: "19:30" },
+    ]);
   });
 });

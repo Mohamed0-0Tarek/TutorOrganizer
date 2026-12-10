@@ -86,17 +86,22 @@ export function useTodaySessions() {
 
 /** Everything the Today screen needs, computed once from hydrated state. */
 export function useToday() {
-  const { settings, balances } = useTutorData();
+  const { settings, balances, students } = useTutorData();
   const sessions = useTodaySessions();
   const { due, total } = useDueStudents();
 
-  const reminder = useMemo(
-    () =>
-      [...balances.entries()]
-        .filter(([, balance]) => needsReminder(balance, settings.cycleLength))
-        .map(([studentId, balance]) => ({ studentId, balance })),
-    [balances, settings.cycleLength],
-  );
+  const reminder = useMemo(() => {
+    const activeIds = new Set(
+      students.filter((student) => student.active).map((student) => student.id),
+    );
+    return [...balances.entries()]
+      .filter(
+        ([studentId, balance]) =>
+          activeIds.has(studentId) &&
+          needsReminder(balance, settings.cycleLength),
+      )
+      .map(([studentId, balance]) => ({ studentId, balance }));
+  }, [balances, students, settings.cycleLength]);
 
   return { sessions, reminder, dueCount: due.length, dueTotal: total };
 }

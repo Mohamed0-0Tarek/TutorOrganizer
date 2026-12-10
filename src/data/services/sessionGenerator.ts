@@ -10,6 +10,7 @@ import type { DateKey } from "@/domain/types";
 
 /** At most one generation batch per tutor at a time (focus + snapshot triggers). */
 const running = new Map<string, Promise<number>>();
+const BATCH_LIMIT = 450;
 
 export interface EnsureInput extends Omit<GenerationInput, "today"> {
   today?: DateKey;
@@ -28,28 +29,35 @@ async function run(uid: string, state: EnsureInput): Promise<number> {
   const changes = planGeneration({
     groups: state.groups,
     sessions: state.sessions,
+    attendance: state.attendance,
     today: state.today ?? todayKey(),
   });
   if (changes.length === 0) return 0;
 
   const { db } = getFirebase();
-  const batch = writeBatch(db);
+  for (let i = 0; i < changes.length; i += BATCH_LIMIT) {
+    const chunk = changes.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(db);
 
-  for (const change of changes) {
-    if (change.kind === "create") {
-      batch.set(doc(db, sessionDocPath(uid, change.session.id)), {
-        ...change.session,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      batch.update(doc(db, sessionDocPath(uid, change.id)), {
-        time: change.time,
-        updatedAt: serverTimestamp(),
-      });
+    for (const change of chunk) {
+      if (change.kind === "create") {
+        batch.set(doc(db, sessionDocPath(uid, change.session.id)), {
+          ...change.session,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (change.kind === "updateTime") {
+        batch.update(doc(db, sessionDocPath(uid, change.id)), {
+          time: change.time,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.delete(doc(db, sessionDocPath(uid, change.id)));
+      }
     }
+
+    await batch.commit();
   }
 
-  await batch.commit();
   return changes.length;
 }

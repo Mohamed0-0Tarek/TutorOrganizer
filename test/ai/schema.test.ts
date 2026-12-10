@@ -30,6 +30,19 @@ describe("assistant request schema", () => {
     ).toBe(false);
   });
 
+  it("accepts conversation history up to 12 messages", () => {
+    expect(
+      AssistantBodySchema.safeParse({
+        ...base,
+        text: "أحمد — رياضيات",
+        history: [
+          { role: "user", text: "سجل دفعة لأحمد" },
+          { role: "assistant", text: "أي طالب تقصد؟" },
+        ],
+      }).success,
+    ).toBe(true);
+  });
+
   it("rejects malformed dates", () => {
     expect(
       AssistantBodySchema.safeParse({

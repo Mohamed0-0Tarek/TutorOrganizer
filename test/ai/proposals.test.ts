@@ -116,6 +116,22 @@ describe("propose_create_group", () => {
     ).toEqual({ error: "INVALID_SLOT" });
   });
 
+  it("accepts an explicit empty students array", async () => {
+    const result = (await executeTool(
+      "propose_create_group",
+      {
+        name: "مجموعة فاضية",
+        slots: [{ weekday: 0, time: "13:00" }],
+        students: [],
+      },
+      ctx,
+      makeState(),
+    )) as { type: string; params: { students: unknown[] } };
+
+    expect(result.type).toBe("createGroup");
+    expect(result.params.students).toEqual([]);
+  });
+
   it("rejects an existing active group with the same name", async () => {
     const result = await executeTool(
       "propose_create_group",

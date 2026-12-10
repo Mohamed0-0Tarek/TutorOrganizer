@@ -31,7 +31,7 @@ const emptySlot = (): SlotDraft => ({
 export function GroupForm({ group }: { group?: Group }) {
   const { t } = useI18n();
   const router = useRouter();
-  const { uid } = useTutorData();
+  const { uid, settings } = useTutorData();
 
   const [name, setName] = useState(group?.name ?? "");
   const [subject, setSubject] = useState(group?.subject ?? "");
@@ -47,7 +47,7 @@ export function GroupForm({ group }: { group?: Group }) {
   const [error, setError] = useState<ErrorKey | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const weekdays = weekdayOptions(t).map((option) => ({
+  const weekdays = weekdayOptions(t, settings.weekStartsOn).map((option) => ({
     value: String(option.value),
     label: option.label,
   }));
@@ -81,17 +81,18 @@ export function GroupForm({ group }: { group?: Group }) {
     setBusy(true);
     try {
       let id: string;
+      const cleanSubject = subject.trim();
       if (group) {
         await updateGroup(uid, group.id, {
           name: title.value,
-          subject: subject.trim() || undefined,
+          subject: cleanSubject || null,
           slots: normalized,
         });
         id = group.id;
       } else {
         id = await createGroup(uid, {
           name: title.value,
-          subject: subject.trim() || undefined,
+          subject: cleanSubject || undefined,
           slots: normalized,
         });
       }

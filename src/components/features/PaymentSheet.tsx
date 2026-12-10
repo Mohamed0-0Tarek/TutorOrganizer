@@ -90,7 +90,7 @@ export function PaymentSheet({
             amount: fee.value,
             sessionsCovered: sessions.value,
             dateKey: day.value,
-            note: note.trim() || undefined,
+            note: note.trim() || null,
           },
           source,
         );

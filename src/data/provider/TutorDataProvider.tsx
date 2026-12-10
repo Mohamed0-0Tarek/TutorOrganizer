@@ -33,6 +33,7 @@ import { ensureGenerated } from "@/data/services/sessionGenerator";
 import { todayKey } from "@/domain/dateKey";
 import { computeCounters } from "@/domain/counters";
 import { computeStudentBalance } from "@/domain/balanceCalculator";
+import { getLocaleSnapshot, setStoredLocale } from "@/i18n/localeStore";
 import {
   DEFAULT_SETTINGS,
   type Attendance,
@@ -104,7 +105,7 @@ export function TutorDataProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<TutorSettings>(DEFAULT_SETTINGS);
   const [groups, setGroups] = useState<Group[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
-  const [sessions, setSessions] = useState<Session[]>([]);
+  const [rawSessions, setRawSessions] = useState<Session[]>([]);
   const [attendance, setAttendance] = useState<Attendance[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
 
@@ -150,9 +151,13 @@ export function TutorDataProvider({ children }: { children: ReactNode }) {
           const data = snap.data() as Record<string, unknown> | undefined;
           const hasSettings = Boolean(data?.settings);
           setSettingsMissing(!hasSettings);
-          setSettings(
-            hasSettings ? mapSettings(data?.settings) : DEFAULT_SETTINGS,
-          );
+          const nextSettings = hasSettings
+            ? mapSettings(data?.settings)
+            : DEFAULT_SETTINGS;
+          setSettings(nextSettings);
+          if (hasSettings && nextSettings.language !== getLocaleSnapshot()) {
+            setStoredLocale(nextSettings.language);
+          }
           markLoaded("settings", snap.metadata.fromCache);
         },
         onError,
@@ -176,7 +181,9 @@ export function TutorDataProvider({ children }: { children: ReactNode }) {
       onSnapshot(
         collection(db, sessionsPath(uid)),
         (snap) => {
-          setSessions(snap.docs.map((item) => mapSession(item.id, item.data())));
+          setRawSessions(
+            snap.docs.map((item) => mapSession(item.id, item.data())),
+          );
           markLoaded("sessions", snap.metadata.fromCache);
         },
         onError,
@@ -215,6 +222,16 @@ export function TutorDataProvider({ children }: { children: ReactNode }) {
       bootstrappedFor.current = null;
     });
   }, [uid, settingsMissing]);
+
+  const sessions = useMemo(() => {
+    const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+    return rawSessions.map((session) => {
+      const liveName = groupNames.get(session.groupId);
+      return liveName && liveName !== session.groupName
+        ? { ...session, groupName: liveName }
+        : session;
+    });
+  }, [rawSessions, groups]);
 
   const sessionsById = useMemo(
     () => new Map(sessions.map((session) => [session.id, session])),
@@ -258,11 +275,14 @@ export function TutorDataProvider({ children }: { children: ReactNode }) {
     if (!uid || status !== "ready") return;
 
     const run = () => {
-      void ensureGenerated(uid, { groups, sessions, today: todayKey() }).catch(
-        () => {
-          // Retried on the next snapshot / focus / online event.
-        },
-      );
+      void ensureGenerated(uid, {
+        groups,
+        sessions: rawSessions,
+        attendance,
+        today: todayKey(),
+      }).catch(() => {
+        // Retried on the next snapshot / focus / online event.
+      });
     };
 
     run();
@@ -277,7 +297,7 @@ export function TutorDataProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("online", run);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [uid, status, groups, sessions]);
+  }, [uid, status, groups, rawSessions, attendance]);
 
   // Self-heal cached counters from the source documents. Idempotent: a clean
   // account produces no writes, so this never loops with its own snapshot.

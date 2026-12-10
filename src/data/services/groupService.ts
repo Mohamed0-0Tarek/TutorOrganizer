@@ -5,7 +5,7 @@ import {
   serverTimestamp,
   updateDoc,
 } from "firebase/firestore";
-import { definedFields } from "./cleanPatch";
+import { updateFields } from "./cleanPatch";
 import { getFirebase } from "@/data/firebase/client";
 import { groupDocPath, groupsPath } from "@/data/paths";
 import type { Slot } from "@/domain/types";
@@ -32,16 +32,29 @@ export async function createGroup(
   return ref.id;
 }
 
+export type UpdateGroupPatch = Partial<Pick<CreateGroupInput, "name" | "slots">> & {
+  subject?: string | null;
+  active?: boolean;
+};
+
 export async function updateGroup(
   uid: string,
   groupId: string,
-  patch: Partial<Pick<CreateGroupInput, "name" | "subject" | "slots">> & {
-    active?: boolean;
-  },
+  patch: UpdateGroupPatch,
 ): Promise<void> {
   const { db } = getFirebase();
+  const normalized: UpdateGroupPatch = {
+    ...patch,
+    ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+    ...(patch.subject !== undefined
+      ? {
+          subject:
+            typeof patch.subject === "string" ? patch.subject.trim() || null : null,
+        }
+      : {}),
+  };
   await updateDoc(doc(db, groupDocPath(uid, groupId)), {
-    ...definedFields(patch as Record<string, unknown>),
+    ...updateFields(normalized as Record<string, unknown>),
     updatedAt: serverTimestamp(),
   });
 }

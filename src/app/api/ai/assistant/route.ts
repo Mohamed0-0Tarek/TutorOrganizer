@@ -84,6 +84,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "authRequired" }, { status: 401 });
   }
 
+  if (process.env.AI_ENABLED === "false") {
+    return NextResponse.json({ error: "aiDisabled" }, { status: 503 });
+  }
+
+  if (!process.env.GEMINI_API_KEY && !process.env.GROQ_API_KEY) {
+    return NextResponse.json({ error: "aiUnconfigured" }, { status: 503 });
+  }
+
   // 2) Validate body.
   const parsedBody = AssistantBodySchema.safeParse(
     await request.json().catch(() => null),
@@ -93,19 +101,34 @@ export async function POST(request: NextRequest) {
   }
   const body = parsedBody.data;
 
-  // 3) Daily cap, per tutor and Cairo day (computed on the server, never trusted
-  // from the client body). The increment is charged only after a valid reply.
+  // 3) Daily cap, per tutor and Cairo day, checked and incremented atomically
+  // in a transaction to prevent concurrent requests bypassing the limit.
   const serverToday = todayKey();
   const limit = Math.max(1, Number(process.env.AI_DAILY_LIMIT ?? 100) || 100);
-  let count = 0;
+  const { db } = getAdmin();
+  const usageRef = db.doc(`users/${uid}/meta/aiUsage`);
+
   try {
-    const usage = await getAdmin().db.doc(`users/${uid}/meta/aiUsage`).get();
-    const usageData = usage.data() as
-      | { dateKey?: string; count?: number }
-      | undefined;
-    count =
-      usageData?.dateKey === serverToday ? Number(usageData?.count ?? 0) : 0;
-    if (count >= limit) {
+    const allowed = await db.runTransaction(async (tx) => {
+      const usage = await tx.get(usageRef);
+      const usageData = usage.data() as
+        | { dateKey?: string; count?: number }
+        | undefined;
+      const count =
+        usageData?.dateKey === serverToday ? Number(usageData?.count ?? 0) : 0;
+      if (count >= limit) return false;
+      tx.set(
+        usageRef,
+        {
+          dateKey: serverToday,
+          count: count + 1,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true },
+      );
+      return true;
+    });
+    if (!allowed) {
       return NextResponse.json({ error: "limitReached" }, { status: 429 });
     }
   } catch (error) {
@@ -117,24 +140,29 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "usageError" }, { status: 503 });
   }
 
-  // A transient write failure must not discard an already generated answer.
-  async function chargeQuota(): Promise<void> {
+  async function refundQuota(): Promise<void> {
     try {
-      await getAdmin().db.doc(`users/${uid}/meta/aiUsage`).set(
-        {
-          dateKey: serverToday,
-          count: count + 1,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true },
-      );
+      await db.runTransaction(async (tx) => {
+        const usage = await tx.get(usageRef);
+        const usageData = usage.data() as
+          | { dateKey?: string; count?: number }
+          | undefined;
+        if (usageData?.dateKey !== serverToday) return;
+        const count = Number(usageData?.count ?? 0);
+        if (count <= 0) return;
+        tx.set(
+          usageRef,
+          {
+            dateKey: serverToday,
+            count: count - 1,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true },
+        );
+      });
     } catch (error) {
-      console.warn("ai_usage_write_error", (error as Error)?.name ?? "Error");
+      console.warn("ai_usage_refund_error", (error as Error)?.name ?? "Error");
     }
-  }
-
-  if (!process.env.GEMINI_API_KEY && !process.env.GROQ_API_KEY) {
-    return NextResponse.json({ error: "aiUnconfigured" }, { status: 503 });
   }
 
   // 4) One hydrated snapshot for every tool call in this request.
@@ -142,6 +170,7 @@ export async function POST(request: NextRequest) {
   try {
     state = await loadState(uid);
   } catch (error) {
+    await refundQuota();
     console.warn("ai_state_error", (error as Error)?.name ?? "Error");
     return NextResponse.json({ error: "usageError" }, { status: 503 });
   }
@@ -151,6 +180,7 @@ export async function POST(request: NextRequest) {
     locale: body.locale,
     ...(body.text ? { text: body.text } : {}),
     ...(body.audio ? { audio: body.audio } : {}),
+    ...(body.history?.length ? { history: body.history } : {}),
     ctx,
     state,
     system: systemInstruction(body.locale),
@@ -173,7 +203,6 @@ export async function POST(request: NextRequest) {
       break;
     } catch (error) {
       if (error instanceof ClarificationNeeded) {
-        await chargeQuota();
         return NextResponse.json({
           answer:
             body.locale === "ar" ? "أي طالب تقصد؟" : "Which student do you mean?",
@@ -186,8 +215,8 @@ export async function POST(request: NextRequest) {
   }
 
   if (!reply) {
+    await refundQuota();
     return NextResponse.json({ error: "modelError" }, { status: 502 });
   }
-  await chargeQuota();
   return NextResponse.json(reply);
 }

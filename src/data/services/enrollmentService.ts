@@ -28,6 +28,7 @@ import {
   setStudentActive,
   updateStudent,
   type CreateStudentInput,
+  type UpdateStudentPatch,
 } from "./studentService";
 
 /**
@@ -38,18 +39,22 @@ import {
  * is never trusted as an input.
  */
 
-type StudentPatch = Partial<CreateStudentInput> & { active?: boolean };
-
 function withPendingStudent(
   source: CounterSource,
   studentId: string,
-  patch: StudentPatch,
+  patch: UpdateStudentPatch,
 ): CounterSource {
   return {
     ...source,
-    students: source.students.map((student) =>
-      student.id === studentId ? { ...student, ...patch } : student,
-    ),
+    students: source.students.map((student) => {
+      if (student.id !== studentId) return student;
+      return {
+        ...student,
+        ...patch,
+        phone: patch.phone === null ? undefined : (patch.phone ?? student.phone),
+        note: patch.note === null ? undefined : (patch.note ?? student.note),
+      };
+    }),
   };
 }
 
@@ -272,7 +277,7 @@ export async function createGroupWithStudents(
 export async function updateStudentAndReconcile(
   uid: string,
   studentId: string,
-  patch: StudentPatch,
+  patch: UpdateStudentPatch,
   source: CounterSource,
 ): Promise<void> {
   await updateStudent(uid, studentId, patch);

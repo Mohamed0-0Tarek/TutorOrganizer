@@ -10,8 +10,13 @@ service cloud.firestore {
     match /users/{uid} {
       allow read, write: if isOwner(uid);
 
+      // Server-only metadata (e.g., AI daily quota) — written exclusively by Admin SDK.
+      match /meta/{docId} {
+        allow read, write: if false;
+      }
+
       match /{collection}/{docId} {
-        allow read, write: if isOwner(uid);
+        allow read, write: if isOwner(uid) && collection != "meta";
       }
     }
 

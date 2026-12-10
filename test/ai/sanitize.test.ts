@@ -9,14 +9,22 @@ describe("AI privacy", () => {
     expect(redactPhones("السعر 200 ج.م")).toBe("السعر 200 ج.م");
   });
 
-  it("keeps ids but redacts every string field in a tool result", () => {
+  it("keeps ids (including long digit ids) but redacts every other string field", () => {
     const result = redactStrings({
+      id: "01001234567",
       studentId: "s1_20261125",
+      sessionId: "g1_20261125_010",
+      groupId: "0123456789",
+      existingGroupId: "0987654321",
       note: "موبيله 01123456789",
       nested: [{ phone: "01234567890", name: "أحمد" }],
       amount: 200,
     });
+    expect(result.id).toBe("01001234567");
     expect(result.studentId).toBe("s1_20261125");
+    expect(result.sessionId).toBe("g1_20261125_010");
+    expect(result.groupId).toBe("0123456789");
+    expect(result.existingGroupId).toBe("0987654321");
     expect(result.note).toBe("موبيله [number]");
     expect(result.nested[0]).toEqual({ phone: "[number]", name: "أحمد" });
     expect(result.amount).toBe(200);

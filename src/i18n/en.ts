@@ -359,6 +359,7 @@ export const en: DictShape = {
     placeholder: "Ask a question…",
     send: "Send",
     mic: "Voice",
+    voiceMessage: "🎤 Voice message",
     listening: "Listening…",
     thinking: "Thinking…",
     offline: "The assistant needs an internet connection.",

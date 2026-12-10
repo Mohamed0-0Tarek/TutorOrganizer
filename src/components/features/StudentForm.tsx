@@ -76,25 +76,43 @@ export function StudentForm({ student }: { student?: Student }) {
     if (!carriedPaid.ok) return setError(carriedPaid.error);
 
     const source = { students, sessionsById, attendance, payments, settings };
-    const values = {
-      name: title.value,
-      groupId,
-      pricePerSession: fee.value,
-      startedAtKey: start.value,
-      phone: parentPhone.value,
-      note: note.trim() || undefined,
-      initialCounted: carriedCounted.value,
-      initialPaid: carriedPaid.value,
-    };
+    const cleanNote = note.trim();
 
     setBusy(true);
     try {
       let id: string;
       if (student) {
-        await updateStudentAndReconcile(uid, student.id, values, source);
+        await updateStudentAndReconcile(
+          uid,
+          student.id,
+          {
+            name: title.value,
+            groupId,
+            pricePerSession: fee.value,
+            startedAtKey: start.value,
+            phone: parentPhone.value ?? null,
+            note: cleanNote || null,
+            initialCounted: carriedCounted.value,
+            initialPaid: carriedPaid.value,
+          },
+          source,
+        );
         id = student.id;
       } else {
-        id = await enrollStudent(uid, values, source);
+        id = await enrollStudent(
+          uid,
+          {
+            name: title.value,
+            groupId,
+            pricePerSession: fee.value,
+            startedAtKey: start.value,
+            phone: parentPhone.value,
+            note: cleanNote || undefined,
+            initialCounted: carriedCounted.value,
+            initialPaid: carriedPaid.value,
+          },
+          source,
+        );
       }
       router.push(`/students/${id}`);
     } catch {

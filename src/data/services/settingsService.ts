@@ -3,7 +3,6 @@ import {
   getDoc,
   serverTimestamp,
   setDoc,
-  updateDoc,
 } from "firebase/firestore";
 import { getFirebase } from "@/data/firebase/client";
 import { userPath } from "@/data/paths";
@@ -34,8 +33,12 @@ export async function saveSettings(
   settings: TutorSettings,
 ): Promise<void> {
   const { db } = getFirebase();
-  await updateDoc(doc(db, userPath(uid)), {
-    settings,
-    updatedAt: serverTimestamp(),
-  });
+  await setDoc(
+    doc(db, userPath(uid)),
+    {
+      settings,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
 }

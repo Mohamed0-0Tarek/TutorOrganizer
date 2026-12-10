@@ -176,8 +176,18 @@ describe("stats", () => {
     expect(collectedInMonth(payments, "2026-09")).toBe(0);
   });
 
-  it("outstanding is the sum of live amountDue", () => {
+  it("outstanding is the sum of live amountDue (and filters active students when passed)", () => {
     expect(outstandingNow(balances)).toBe(200);
+    const withArchived: Student[] = [
+      ...students,
+      { ...students[0], id: "s4", active: false },
+    ];
+    const withArchivedBalances = new Map(balances);
+    withArchivedBalances.set(
+      "s4",
+      calculateBalance({ counted: 8, paid: 0, pricePerSession: 50, cycleLength: 4 }),
+    );
+    expect(outstandingNow(withArchivedBalances, withArchived)).toBe(200);
   });
 
   it("expected is one cycle per active student", () => {
