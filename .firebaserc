@@ -1,5 +1,6 @@
 {
   "projects": {
-    "default": "tutor-manager-demo"
+    "default": "tutor-manager-demo",
+    "prod": "tutororganizer"
   }
 }
